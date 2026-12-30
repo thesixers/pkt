@@ -6,6 +6,28 @@
 
 ---
 
+## What's New in v1.4.0 (Multi-Language Projects, DB Migration & Termux Support)
+
+### Multi-Language Projects & `pkt.json`
+- **Per-project `pkt.json` manifest:** Stores each project's `name` and `subprojects[]` (`name`, `path`, `language`, `pm`) so polyglot repos live as a single project row with zero background daemon. Existing projects without `pkt.json` fall back seamlessly.
+- **Automatic subproject discovery:** `pkt init`, `pkt clone`, and `pkt rebuild` detect subprojects across subdirectories (up to depth 2, skipping hidden/heavy dirs like `node_modules`, `.venv`, `target`) while preserving an already-committed `pkt.json`.
+- **`pkt join` (alias: `pkt group`):** Combines multiple existing standalone projects into one folder under `projects_root`, checks for name/overlap collisions, warns about and preserves nested `.git` directories untouched, writes `pkt.json`, and syncs dependencies with rollback on move failure.
+- **Subproject-aware CLI & AI:** `add`, `remove`, `update`, `deps`, `outdated`, `run`, `exec`, `clean`, `status`, `stats`, `list`, `info`, `change pm/lang`, `completion`, `chat`, `debug`, and the AI agent all support nested subprojects (auto-picked by subfolder, `-s/--subproject`, root interactive prompt, or multi-subproject fan-out for bulk commands).
+- **Per-subproject dependency tracking:** Added `dependencies.subproject` with `UNIQUE(project_id, subproject, name)` so multiple subprojects can track overlapping packages independently.
+
+### Automatic Legacy Database Migration
+- **Built-in migration engine (`pkt migrate`):** Automatically checks for legacy `~/.pkt/pkt.db` (or `$PKT_CONFIG_DIR/pkt.db`), validates the SQLite header, copies `pkt.db` → `pkt2.db` (with `-wal`/`-shm` sidecars, preserving the original), upgrades older schemas (`projects.language`, `dependencies.subproject`) with timestamped backups, and runs automatically during `pkt start`, `pkt upgrade`, and `db.Connect()`.
+
+### Android / Termux Release Build
+- Added pure-Go `pkt-android-arm64` (`CGO_ENABLED=0 GOOS=android GOARCH=arm64`) release builds to CI; `pkt upgrade` automatically selects it on Termux.
+
+### Fixes & Hardening
+- Injects version `-ldflags` in CI release builds; fixes Python `.venv` standardization (with legacy `venv/` fallback), `pip` dev/prod requirements freezing & removal, and `uv update` (`uv sync`).
+- Makes JS/Python lockfile detection deterministic (adds `bun.lock`); fixes `GoMod.Remove` and `GoMod.Init`.
+- Removes shadowed `cmd/config.go` routing branches; hardens `ResolvePktPath` against symlink/dangling-symlink escapes; preserves symlinks on cross-device moves/copies; validates project names; tightens `config.json` to `0600`; adds HTTP timeouts, POSIX quoting in `pkt exec`, `pkt cat` 10 MiB cap, `PKT_CONFIG_PATH` support in `db`, `ShortPath` boundary checks, `GetDirSize` error skipping, and `projects.updated_at` refreshes.
+
+---
+
 ## What's New in v1.3.0 (Filesystem Routing & Scriptability Upgrade)
 
 This major release introduces full **Project-Aware Filesystem Routing**, a powerful **Scriptable Project Introspection** engine, unified **Configuration & Language Migration**, and interactive CLI tooling.
