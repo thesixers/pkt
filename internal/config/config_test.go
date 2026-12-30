@@ -317,3 +317,23 @@ func TestAIProviderKeyModelOperations(t *testing.T) {
 		t.Errorf("Expected empty active AIProvider, got '%s'", cfg.AIProvider)
 	}
 }
+
+func TestConfigSaveSetsRestrictivePermissions(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	t.Setenv("PKT_CONFIG_PATH", cfgPath)
+
+	// Pre-create with world-readable mode and verify Save tightens it to 0600.
+	if err := os.WriteFile(cfgPath, []byte(`{}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(&Config{Initialized: true}); err != nil {
+		t.Fatalf("Save() error = %v", err)
+	}
+	info, err := os.Stat(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := info.Mode().Perm(); perm != 0600 {
+		t.Errorf("expected config.json mode 0600, got %o", perm)
+	}
+}

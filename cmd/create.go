@@ -39,6 +39,9 @@ Examples:
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		projectName := args[0]
+		if err := utils.ValidateProjectName(projectName); err != nil {
+			return err
+		}
 
 		// Load config
 		cfg, err := config.Load()
@@ -137,11 +140,17 @@ Examples:
 			return fmt.Errorf("failed to create project in database: %w", err)
 		}
 
+		manifest := utils.BuildPktManifest(projectName, fullLangName, packageManager, nil)
+		if err := utils.SavePktManifest(projectPath, manifest); err != nil {
+			fmt.Printf("⚠️  Warning: failed to write %s: %v\n", utils.PktManifestFile, err)
+		}
+
 		fmt.Printf("✓ Created %s project: %s\n", langImpl.DisplayName(), projectName)
 		fmt.Printf("  ID: %s\n", project.ID)
 		fmt.Printf("  Path: %s\n", project.Path)
 		fmt.Printf("  Language: %s\n", langImpl.DisplayName())
 		fmt.Printf("  Package Manager: %s\n", project.PackageManager)
+		fmt.Printf("  Manifest: %s\n", utils.PktManifestFile)
 
 		if createOpen && cfg.EditorCommand != "" {
 			editorCmd := exec.Command(cfg.EditorCommand, project.Path)

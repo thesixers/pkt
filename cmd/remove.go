@@ -11,48 +11,58 @@ import (
 	"github.com/spf13/cobra"
 )
 
+var removeSubproject string
+
 var removeCmd = &cobra.Command{
 	Use:   "remove <package> [packages...]",
 	Short: "Remove dependencies from the current project",
 	Long: `Remove one or more dependencies from the current project using its package manager.
-Must be run inside a tracked project folder.`,
+Can be run inside a subproject folder or at the project root (prompts if multiple subprojects).`,
 	Args:              cobra.MinimumNArgs(1),
 	ValidArgsFunction: completeDepsForCurrentProject,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		packages := args
 
-		// Get current directory
 		cwd, err := os.Getwd()
 		if err != nil {
 			return fmt.Errorf("failed to get current directory: %w", err)
 		}
 
-		// Get project from current directory
-		project, err := db.GetProjectByPath(cwd)
+		project, err := utils.ResolveProjectByCWD(cwd)
 		if err != nil {
 			return fmt.Errorf("not in a tracked project. Run this command inside a project folder")
 		}
 
-		// Get package manager
-		packageManager, err := pm.Get(project.Language, project.PackageManager)
+		sub, err := utils.ResolveSubproject(project, cwd, removeSubproject, true)
+		if err != nil {
+			return err
+		}
+		subPath, err := utils.SubprojectAbsPath(project.Path, *sub)
 		if err != nil {
 			return err
 		}
 
-		// Remove dependencies
-		packagesStr := strings.Join(packages, " ")
-		fmt.Printf("Removing %s...\n", packagesStr)
+		packageManager, err := pm.Get(sub.Language, sub.PM)
+		if err != nil {
+			return err
+		}
 
-		if err := packageManager.Remove(cwd, packages); err != nil {
+		packagesStr := strings.Join(packages, " ")
+		if sub.Path != "." {
+			fmt.Printf("Removing %s from %s...\n", packagesStr, sub.Name)
+		} else {
+			fmt.Printf("Removing %s...\n", packagesStr)
+		}
+
+		if err := packageManager.Remove(subPath, packages); err != nil {
 			return fmt.Errorf("failed to remove dependencies: %w", err)
 		}
 
-		// Sync dependencies to database for all languages
-		deps, err := utils.ParseDependencies(cwd, project.Language)
+		deps, err := utils.ParseDependencies(subPath, sub.Language)
 		if err != nil {
 			fmt.Printf("⚠️  Warning: failed to parse dependencies: %v\n", err)
 		} else {
-			if err := db.SyncDependencies(project.ID, deps); err != nil {
+			if err := db.SyncSubprojectDependencies(project.ID, sub.Path, deps); err != nil {
 				fmt.Printf("⚠️  Warning: failed to sync dependencies: %v\n", err)
 			}
 		}
@@ -65,4 +75,9 @@ Must be run inside a tracked project folder.`,
 
 		return nil
 	},
+}
+
+func init() {
+	removeCmd.Flags().StringVarP(&removeSubproject, "subproject", "s", "", "Target subproject inside a multi-language project")
+	_ = removeCmd.RegisterFlagCompletionFunc("subproject", completeSubprojectsForCurrentProject)
 }

@@ -1,7 +1,11 @@
 package db
 
 import (
+	"database/sql"
+	"path/filepath"
 	"testing"
+
+	_ "modernc.org/sqlite"
 )
 
 func TestSyncDependencies(t *testing.T) {
@@ -197,5 +201,93 @@ func TestDependenciesDBNotConnected(t *testing.T) {
 	_, err = GetDependencies("X")
 	if err == nil || err.Error() != "database not connected" {
 		t.Errorf("Expected 'database not connected' error, got: %v", err)
+	}
+}
+
+func TestDependenciesSubprojectIsolation(t *testing.T) {
+	setupTestDB(t)
+
+	if _, err := CreateProject("SUBDEP01", "shop", "/tmp/shop", "javascript", "multi"); err != nil {
+		t.Fatal(err)
+	}
+	if err := SyncSubprojectDependencies("SUBDEP01", "frontend", map[string]*Dependency{
+		"express": {Name: "express", Version: "^4.18.0", DepType: "prod"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SyncSubprojectDependencies("SUBDEP01", "payments", map[string]*Dependency{
+		"express": {Name: "express", Version: "^4.19.0", DepType: "prod"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	feDeps, err := GetSubprojectDependencies("SUBDEP01", "frontend")
+	if err != nil || len(feDeps) != 1 || feDeps[0].Version != "^4.18.0" {
+		t.Fatalf("unexpected frontend deps: (%+v, %v)", feDeps, err)
+	}
+	payDeps, err := GetSubprojectDependencies("SUBDEP01", "payments")
+	if err != nil || len(payDeps) != 1 || payDeps[0].Version != "^4.19.0" {
+		t.Fatalf("unexpected payments deps: (%+v, %v)", payDeps, err)
+	}
+
+	allDeps, err := GetDependencies("SUBDEP01")
+	if err != nil || len(allDeps) != 2 {
+		t.Fatalf("expected 2 total deps across subprojects, got (%+v, %v)", allDeps, err)
+	}
+}
+
+func TestMigrateLegacyDependenciesTable(t *testing.T) {
+	dbFile := filepath.Join(t.TempDir(), "legacy.db")
+	legacyDB, err := sql.Open("sqlite", dbFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := DB
+	t.Cleanup(func() {
+		_ = legacyDB.Close()
+		DB = prev
+	})
+	DB = legacyDB
+
+	// Legacy schema without subproject column.
+	legacySchema := `
+		CREATE TABLE projects (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			path TEXT NOT NULL UNIQUE,
+			language TEXT NOT NULL DEFAULT 'javascript',
+			package_manager TEXT NOT NULL,
+			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+		);
+		CREATE TABLE dependencies (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+			name TEXT NOT NULL,
+			version TEXT NOT NULL,
+			dep_type TEXT NOT NULL CHECK (dep_type IN ('prod', 'dev')),
+			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			UNIQUE(project_id, name)
+		);
+		INSERT INTO projects (id, name, path, language, package_manager) VALUES ('P1', 'app', '/tmp/app', 'javascript', 'npm');
+		INSERT INTO dependencies (project_id, name, version, dep_type) VALUES ('P1', 'lodash', '^4.0.0', 'prod');
+	`
+	if _, err := DB.Exec(legacySchema); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := RunMigrations(); err != nil {
+		t.Fatalf("RunMigrations() on legacy schema failed: %v", err)
+	}
+
+	deps, err := GetDependencies("P1")
+	if err != nil || len(deps) != 1 || deps[0].Subproject != "." || deps[0].Name != "lodash" {
+		t.Fatalf("unexpected migrated deps: (%+v, %v)", deps, err)
+	}
+	// Verify overlapping dependency name in another subproject now works.
+	if err := SyncSubprojectDependencies("P1", "payments", map[string]*Dependency{
+		"lodash": {Name: "lodash", Version: "^4.17.21", DepType: "prod"},
+	}); err != nil {
+		t.Fatalf("overlapping subproject dependency failed after migration: %v", err)
 	}
 }

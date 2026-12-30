@@ -209,7 +209,7 @@ func SendMessages(messages []Message, preferredProvider string, tools []Tool) (*
 	orderedKeys = append(orderedKeys, cooledDownKeys...)
 
 	var lastErrStr string
-	client := &http.Client{}
+	client := &http.Client{Timeout: 2 * time.Minute}
 
 	for keyIdx, apiKey := range orderedKeys {
 		req, err := http.NewRequest("POST", baseURL, bytes.NewBuffer(jsonBody))

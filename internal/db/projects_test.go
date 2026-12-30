@@ -449,3 +449,72 @@ func TestProjectUpdatedAtOnMutations(t *testing.T) {
 		})
 	}
 }
+
+func TestGetProjectByPathOrAncestor(t *testing.T) {
+	setupTestDB(t)
+
+	if _, err := CreateProject("ANC01", "shop", "/tmp/workspace/shop", "multi", "multi"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CreateProject("ANC02", "shop-v2", "/tmp/workspace/shop-v2", "go", "go"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Exact match
+	got, err := GetProjectByPathOrAncestor("/tmp/workspace/shop")
+	if err != nil || got.ID != "ANC01" {
+		t.Fatalf("exact match failed: (%+v, %v)", got, err)
+	}
+	// Nested subdir match
+	got, err = GetProjectByPathOrAncestor("/tmp/workspace/shop/backend/handlers")
+	if err != nil || got.ID != "ANC01" {
+		t.Fatalf("ancestor match failed: (%+v, %v)", got, err)
+	}
+	// Sibling prefix must match sibling, not shop
+	got, err = GetProjectByPathOrAncestor("/tmp/workspace/shop-v2/cmd")
+	if err != nil || got.ID != "ANC02" {
+		t.Fatalf("sibling prefix match failed: (%+v, %v)", got, err)
+	}
+	// Unrelated path fails
+	if _, err := GetProjectByPathOrAncestor("/tmp/workspace/other"); err == nil {
+		t.Error("expected error for untracked path, got nil")
+	}
+}
+
+func TestReplaceJoinedProjects(t *testing.T) {
+	setupTestDB(t)
+
+	if _, err := CreateProject("OLD1", "backend", "/tmp/ws/backend", "go", "go"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CreateProject("OLD2", "frontend", "/tmp/ws/frontend", "javascript", "pnpm"); err != nil {
+		t.Fatal(err)
+	}
+	if err := SyncDependencies("OLD1", map[string]*Dependency{
+		"gin": {Name: "gin", Version: "v1.10.0", DepType: "prod"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	newProj := &Project{
+		ID:             "NEW1",
+		Name:           "my-shop",
+		Path:           "/tmp/ws/my-shop",
+		Language:       "multi",
+		PackageManager: "multi",
+	}
+	if err := ReplaceJoinedProjects([]string{"OLD1", "OLD2"}, newProj); err != nil {
+		t.Fatalf("ReplaceJoinedProjects() error = %v", err)
+	}
+
+	if _, err := GetProjectByID("OLD1"); err == nil {
+		t.Error("expected OLD1 to be deleted")
+	}
+	if _, err := GetProjectByID("OLD2"); err == nil {
+		t.Error("expected OLD2 to be deleted")
+	}
+	got, err := GetProjectByID("NEW1")
+	if err != nil || got.Name != "my-shop" {
+		t.Fatalf("expected NEW1 my-shop, got (%+v, %v)", got, err)
+	}
+}

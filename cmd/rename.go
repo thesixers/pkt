@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/genesix/pkt/internal/db"
+	"github.com/genesix/pkt/internal/utils"
 	"github.com/spf13/cobra"
 )
 
@@ -26,19 +27,15 @@ This updates both the project name in the database and renames the folder.`,
 		oldName := args[0]
 		newName := args[1]
 
-		// Find the project by old name
-		projects, err := db.GetProjectsByName(oldName)
+		if err := utils.ValidateProjectName(newName); err != nil {
+			return err
+		}
+
+		// Resolve the project (prompts interactively if duplicate names exist)
+		project, err := utils.ResolveProject(oldName)
 		if err != nil {
-			return fmt.Errorf("failed to query projects: %w", err)
+			return err
 		}
-
-		if len(projects) == 0 {
-			return fmt.Errorf("project '%s' not found", oldName)
-		}
-
-		// If multiple projects have the same name, use the first one
-		// (most recent by created_at DESC)
-		project := projects[0]
 
 		// Check if new name already exists in database
 		existingProjects, err := db.GetProjectsByName(newName)
@@ -70,6 +67,10 @@ This updates both the project name in the database and renames the folder.`,
 			// Try to revert the folder rename if database update fails
 			_ = os.Rename(newPath, oldPath)
 			return fmt.Errorf("failed to update database: %w", err)
+		}
+
+		if err := utils.UpdateProjectNameInManifest(newPath, newName); err != nil {
+			fmt.Printf("⚠️  Warning: failed to update %s: %v\n", utils.PktManifestFile, err)
 		}
 
 		fmt.Printf("✓ Renamed project '%s' to '%s'\n", oldName, newName)

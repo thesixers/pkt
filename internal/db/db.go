@@ -16,8 +16,11 @@ var schemaSQL string
 var DB *sql.DB
 
 // dbPath returns the path to the SQLite database file.
-// Honors PKT_CONFIG_DIR when set, matching internal/config.
+// Honors PKT_CONFIG_PATH and PKT_CONFIG_DIR when set, matching internal/config.
 func dbPath() (string, error) {
+	if customPath := os.Getenv("PKT_CONFIG_PATH"); customPath != "" {
+		return filepath.Join(filepath.Dir(customPath), "pkt2.db"), nil
+	}
 	if customDir := os.Getenv("PKT_CONFIG_DIR"); customDir != "" {
 		return filepath.Join(customDir, "pkt2.db"), nil
 	}
@@ -46,6 +49,13 @@ func Connect() error {
 		return fmt.Errorf("failed to create database directory: %w", err)
 	}
 
+	// Adopt legacy pkt.db automatically before opening pkt2.db.
+	legacyPath := filepath.Join(dir, "pkt.db")
+	dummyReport := &MigrationReport{LegacyDBPath: legacyPath, TargetDBPath: path}
+	if err := migrateLegacyDBFile(legacyPath, path, dummyReport); err != nil {
+		return err
+	}
+
 	// Open database connection
 	DB, err = sql.Open("sqlite", path)
 	if err != nil {
@@ -62,8 +72,8 @@ func Connect() error {
 		return fmt.Errorf("failed to ping database: %w", err)
 	}
 
-	// Run migrations to ensure tables exist
-	if err := RunMigrations(); err != nil {
+	// Run migrations (with backup safety) to ensure tables and schema are up to date
+	if err := runMigrationsOn(DB, path, dummyReport); err != nil {
 		return fmt.Errorf("failed to run migrations: %w", err)
 	}
 
@@ -87,12 +97,42 @@ func RunMigrations() error {
 		return fmt.Errorf("database connection not established")
 	}
 
-	_, err := DB.Exec(schemaSQL)
-	if err != nil {
-		return fmt.Errorf("failed to run migrations: %w", err)
-	}
+	return runMigrationsOn(DB, "", nil)
+}
 
-	return nil
+// migrateDependenciesSubprojectOn upgrades legacy dependencies tables that lack
+// the subproject column so multiple subprojects inside one pkt project can
+// track overlapping dependency names independently.
+func migrateDependenciesSubprojectOn(conn *sql.DB) error {
+	tx, err := conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	stmts := []string{
+		`CREATE TABLE dependencies_new (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+			subproject TEXT NOT NULL DEFAULT '.',
+			name TEXT NOT NULL,
+			version TEXT NOT NULL,
+			dep_type TEXT NOT NULL CHECK (dep_type IN ('prod', 'dev')),
+			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			UNIQUE(project_id, subproject, name)
+		)`,
+		`INSERT INTO dependencies_new (id, project_id, subproject, name, version, dep_type, created_at)
+		 SELECT id, project_id, '.', name, version, dep_type, created_at FROM dependencies`,
+		`DROP TABLE dependencies`,
+		`ALTER TABLE dependencies_new RENAME TO dependencies`,
+		`CREATE INDEX IF NOT EXISTS idx_dependencies_project_id ON dependencies(project_id)`,
+	}
+	for _, stmt := range stmts {
+		if _, err := tx.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // Close closes the database connection

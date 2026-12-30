@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -62,9 +61,39 @@ Examples:
 			return fmt.Errorf("path is not a directory: %s", absPath)
 		}
 
-		// Auto-detect project language
-		detectedLang, err := lang.Detect(absPath)
-		if err != nil {
+		// Check if folder is already tracked (or inside a tracked project)
+		existingProject, err := db.GetProjectByPath(absPath)
+		if err == nil && existingProject != nil {
+			return fmt.Errorf("project is already tracked with ID: %s", existingProject.ID)
+		}
+		if parent, err := db.GetProjectByPathOrAncestor(absPath); err == nil && parent != nil && filepath.Clean(parent.Path) != filepath.Clean(absPath) {
+			return fmt.Errorf("path is already inside tracked project '%s' (%s). Run 'pkt rebuild %s' to refresh its subprojects", parent.Name, parent.Path, parent.Name)
+		}
+
+		// Detect existing pkt.json, root language, and any subprojects inside subdirectories
+		if initName != "" {
+			if err := utils.ValidateProjectName(initName); err != nil {
+				return err
+			}
+		}
+
+		existingManifest, existingManifestErr := utils.LoadPktManifest(absPath)
+		hasExistingManifest := existingManifestErr == nil && len(existingManifest.Subprojects) > 0
+
+		var rootLang, rootPM string
+		var discovered []lang.DiscoveredSubproject
+		if !hasExistingManifest {
+			if detectedLang, err := lang.Detect(absPath); err == nil {
+				rootLang = detectedLang.Name()
+				rootPM = detectedLang.DetectPackageManager(absPath)
+			}
+			discovered, err = lang.DiscoverSubprojects(absPath, lang.MaxDiscoverDepth)
+			if err != nil {
+				return fmt.Errorf("failed to scan subprojects: %w", err)
+			}
+		}
+
+		if !hasExistingManifest && rootLang == "" && len(discovered) == 0 {
 			// Detection failed, prompt user to select language
 			fmt.Println("⚠️  Could not auto-detect project type.")
 			fmt.Println("   No manifest file found (package.json, requirements.txt, go.mod, Cargo.toml)")
@@ -95,10 +124,12 @@ Examples:
 				}
 			}
 
-			detectedLang, err = lang.Get(langCode)
+			detectedLang, err := lang.Get(langCode)
 			if err != nil {
 				return err
 			}
+			rootLang = detectedLang.Name()
+			rootPM = detectedLang.DetectPackageManager(absPath)
 		}
 
 		// Get project name from directory name or flag
@@ -107,19 +138,10 @@ Examples:
 			projectName = filepath.Base(absPath)
 		}
 
-		// Detect package manager from lockfiles
-		packageManager := detectedLang.DetectPackageManager(absPath)
-
 		// Load config
 		cfg, err := config.Load()
 		if err != nil {
 			return err
-		}
-
-		// Check if project already exists in database
-		existingProject, err := db.GetProjectByPath(absPath)
-		if err == nil && existingProject != nil {
-			return fmt.Errorf("project is already tracked with ID: %s", existingProject.ID)
 		}
 
 		// Determine final path
@@ -177,34 +199,48 @@ Examples:
 			fmt.Printf("✓ Renamed to: %s\n", finalPath)
 		}
 
+		var manifest *utils.PktManifest
+		if hasExistingManifest {
+			manifest = existingManifest
+			if manifest.Name == "" {
+				manifest.Name = projectName
+			}
+		} else {
+			manifest = utils.BuildPktManifest(projectName, rootLang, rootPM, discovered)
+			if err := utils.SavePktManifest(finalPath, manifest); err != nil {
+				fmt.Printf("⚠️  Warning: failed to write %s: %v\n", utils.PktManifestFile, err)
+			}
+		}
+		langSummary, pmSummary := utils.SummarizeProjectLanguagePM(manifest.Subprojects)
+
 		// Generate project ID
 		projectID := utils.GenerateID()
 
 		// Insert project into database
-		project, err := db.CreateProject(projectID, projectName, finalPath, detectedLang.Name(), packageManager)
+		project, err := db.CreateProject(projectID, projectName, finalPath, langSummary, pmSummary)
 		if err != nil {
 			return fmt.Errorf("failed to add project to database: %w", err)
 		}
 
-		// Sync dependencies based on language
-		depCount := 0
-		deps, err := utils.ParseDependencies(finalPath, detectedLang.Name())
-		if err != nil {
-			fmt.Printf("⚠️  Warning: failed to parse dependencies: %v\n", err)
-		} else if len(deps) > 0 {
-			if err := db.SyncDependencies(project.ID, deps); err != nil {
-				fmt.Printf("⚠️  Warning: failed to sync dependencies: %v\n", err)
-			} else {
-				depCount = len(deps)
-			}
+		// Sync dependencies across all subprojects
+		depCount, warnings := utils.SyncAllSubprojectDependencies(project, manifest.Subprojects)
+		for _, w := range warnings {
+			fmt.Printf("⚠️  Warning: %s\n", w)
 		}
 
 		fmt.Println()
-		fmt.Printf("✓ Initialized %s project: %s\n", detectedLang.DisplayName(), projectName)
+		fmt.Printf("✓ Initialized project: %s\n", projectName)
 		fmt.Printf("  ID: %s\n", project.ID)
 		fmt.Printf("  Path: %s\n", project.Path)
-		fmt.Printf("  Language: %s\n", detectedLang.DisplayName())
+		fmt.Printf("  Language: %s\n", project.Language)
 		fmt.Printf("  Package Manager: %s\n", project.PackageManager)
+		fmt.Printf("  Manifest: %s\n", utils.PktManifestFile)
+		if len(manifest.Subprojects) > 1 {
+			fmt.Printf("  Subprojects (%d):\n", len(manifest.Subprojects))
+			for _, s := range manifest.Subprojects {
+				fmt.Printf("    • %s (%s/%s) — %s\n", s.Name, s.Language, s.PM, s.Path)
+			}
+		}
 		if depCount > 0 {
 			fmt.Printf("  Dependencies: %d synced\n", depCount)
 		}
@@ -234,15 +270,15 @@ func getUniqueFolder(basePath string) (string, error) {
 	return "", fmt.Errorf("could not find unique folder name after 100 attempts")
 }
 
-// moveProject moves a project directory to a new location
+// moveProject moves a project directory to a new location, preserving symlinks on cross-device fallback.
 func moveProject(src, dst string) error {
 	// Try simple rename first (works if on same filesystem)
 	if err := os.Rename(src, dst); err == nil {
 		return nil
 	}
 
-	// If rename fails, do a copy then delete
-	if err := copyDir(src, dst); err != nil {
+	// Cross-device fallback: symlink-safe copy then remove source
+	if err := utils.CopyItem(src, dst); err != nil {
 		return fmt.Errorf("failed to copy directory: %w", err)
 	}
 
@@ -251,63 +287,6 @@ func moveProject(src, dst string) error {
 	}
 
 	return nil
-}
-
-// copyDir recursively copies a directory
-func copyDir(src, dst string) error {
-	srcInfo, err := os.Stat(src)
-	if err != nil {
-		return err
-	}
-
-	if err := os.MkdirAll(dst, srcInfo.Mode()); err != nil {
-		return err
-	}
-
-	entries, err := os.ReadDir(src)
-	if err != nil {
-		return err
-	}
-
-	for _, entry := range entries {
-		srcPath := filepath.Join(src, entry.Name())
-		dstPath := filepath.Join(dst, entry.Name())
-
-		if entry.IsDir() {
-			if err := copyDir(srcPath, dstPath); err != nil {
-				return err
-			}
-		} else {
-			if err := copyFile(srcPath, dstPath); err != nil {
-				return err
-			}
-		}
-	}
-
-	return nil
-}
-
-// copyFile copies a single file
-func copyFile(src, dst string) error {
-	srcFile, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = srcFile.Close() }()
-
-	srcInfo, err := srcFile.Stat()
-	if err != nil {
-		return err
-	}
-
-	dstFile, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, srcInfo.Mode())
-	if err != nil {
-		return err
-	}
-	defer func() { _ = dstFile.Close() }()
-
-	_, err = io.Copy(dstFile, srcFile)
-	return err
 }
 
 var (

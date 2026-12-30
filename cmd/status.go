@@ -48,17 +48,21 @@ var statusCmd = &cobra.Command{
 		_, _ = fmt.Fprintln(w, "-------\t------\t------")
 
 		var hasRepos bool
-		for _, p := range projects {
-			// Check if .git exists
-			gitDir := filepath.Join(p.Path, ".git")
-			if _, err := os.Stat(gitDir); os.IsNotExist(err) {
-				continue
+		seenRepos := make(map[string]bool)
+		checkRepo := func(label, repoPath string) {
+			cleanPath := filepath.Clean(repoPath)
+			if seenRepos[cleanPath] {
+				return
 			}
+			gitDir := filepath.Join(cleanPath, ".git")
+			if _, err := os.Stat(gitDir); os.IsNotExist(err) {
+				return
+			}
+			seenRepos[cleanPath] = true
 			hasRepos = true
 
-			// Check git status
 			gitStatusCmd := exec.Command("git", "status", "--porcelain")
-			gitStatusCmd.Dir = p.Path
+			gitStatusCmd.Dir = cleanPath
 			out, err := gitStatusCmd.Output()
 			statusStr := "\033[32mClean\033[0m"
 			if err != nil {
@@ -67,16 +71,30 @@ var statusCmd = &cobra.Command{
 				statusStr = "\033[33mModified\033[0m"
 			}
 
-			// Check git branch
 			gitBranchCmd := exec.Command("git", "branch", "--show-current")
-			gitBranchCmd.Dir = p.Path
+			gitBranchCmd.Dir = cleanPath
 			branchOut, _ := gitBranchCmd.Output()
 			branchStr := strings.TrimSpace(string(branchOut))
 			if branchStr == "" {
 				branchStr = "unknown"
 			}
 
-			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\n", p.Name, statusStr, branchStr)
+			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\n", label, statusStr, branchStr)
+		}
+
+		for _, p := range projects {
+			checkRepo(p.Name, p.Path)
+			subs := utils.LoadOrBuildSubprojects(p)
+			for _, sub := range subs {
+				if sub.Path == "." {
+					continue
+				}
+				subPath, err := utils.SubprojectAbsPath(p.Path, sub)
+				if err != nil {
+					continue
+				}
+				checkRepo(fmt.Sprintf("%s:%s", p.Name, sub.Name), subPath)
+			}
 		}
 
 		if !hasRepos {

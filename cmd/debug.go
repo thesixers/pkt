@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/genesix/pkt/internal/ai"
-	"github.com/genesix/pkt/internal/db"
+	"github.com/genesix/pkt/internal/utils"
 	"github.com/spf13/cobra"
 )
 
@@ -35,11 +35,22 @@ var debugCmd = &cobra.Command{
 		}
 
 		cwd, _ := os.Getwd()
-		project, err := db.GetProjectByPath(cwd)
+		project, err := utils.ResolveProjectByCWD(cwd)
 
 		sysPrompt := "You are a debugging assistant."
 		if err == nil {
-			sysPrompt = fmt.Sprintf("You are deeply analyzing stack traces for a %s project managed by %s. Identify the bug precisely and provide exactly how to fix it with the correct code or command.", project.Language, project.PackageManager)
+			subs := utils.LoadOrBuildSubprojects(project)
+			if sub, ok := utils.MatchSubprojectByCWD(project.Path, cwd, subs); ok {
+				sysPrompt = fmt.Sprintf("You are deeply analyzing stack traces for the %s subproject (%s, managed by %s) inside %s. Identify the bug precisely and provide exactly how to fix it with the correct code or command.", sub.Name, sub.Language, sub.PM, project.Name)
+			} else if len(subs) > 1 {
+				var parts []string
+				for _, s := range subs {
+					parts = append(parts, fmt.Sprintf("%s (%s/%s at %s)", s.Name, s.Language, s.PM, s.Path))
+				}
+				sysPrompt = fmt.Sprintf("You are deeply analyzing stack traces for multi-language project %s with subprojects: %s. Identify the bug precisely and provide exactly how to fix it with the correct code or command.", project.Name, strings.Join(parts, ", "))
+			} else {
+				sysPrompt = fmt.Sprintf("You are deeply analyzing stack traces for a %s project managed by %s. Identify the bug precisely and provide exactly how to fix it with the correct code or command.", project.Language, project.PackageManager)
+			}
 		}
 
 		fmt.Println("🤖 Analyzing stack trace...")

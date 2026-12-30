@@ -10,6 +10,7 @@ import (
 	"github.com/genesix/pkt/internal/db"
 	"github.com/genesix/pkt/internal/lang"
 	"github.com/genesix/pkt/internal/pm"
+	"github.com/genesix/pkt/internal/utils"
 	"github.com/spf13/cobra"
 )
 
@@ -38,6 +39,26 @@ func completeProjectOrDot(cmd *cobra.Command, args []string, toComplete string) 
 	return names, directive
 }
 
+// completeSubprojectsForCurrentProject returns subproject names for the cwd project.
+func completeSubprojectsForCurrentProject(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	project, err := utils.ResolveProjectByCWD(cwd)
+	if err != nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	subs := utils.LoadOrBuildSubprojects(project)
+	var names []string
+	for _, s := range subs {
+		if strings.HasPrefix(s.Name, toComplete) {
+			names = append(names, s.Name)
+		}
+	}
+	return names, cobra.ShellCompDirectiveNoFileComp
+}
+
 // completeDepsForCurrentProject returns installed dependency names for the cwd project.
 func completeDepsForCurrentProject(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 	cwd, err := os.Getwd()
@@ -45,12 +66,17 @@ func completeDepsForCurrentProject(_ *cobra.Command, _ []string, toComplete stri
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 
-	project, err := db.GetProjectByPath(cwd)
+	project, err := utils.ResolveProjectByCWD(cwd)
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 
-	deps, err := db.GetDependencies(project.ID)
+	var deps []*db.Dependency
+	if sub, ok := utils.MatchSubprojectByCWD(project.Path, cwd, utils.LoadOrBuildSubprojects(project)); ok {
+		deps, err = db.GetSubprojectDependencies(project.ID, sub.Path)
+	} else {
+		deps, err = db.GetDependencies(project.ID)
+	}
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
@@ -71,15 +97,24 @@ func completeScripts(_ *cobra.Command, _ []string, toComplete string) ([]string,
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 
-	project, err := db.GetProjectByPath(cwd)
+	project, err := utils.ResolveProjectByCWD(cwd)
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 
+	targetLang := project.Language
+	targetPath := project.Path
+	if sub, ok := utils.MatchSubprojectByCWD(project.Path, cwd, utils.LoadOrBuildSubprojects(project)); ok {
+		targetLang = sub.Language
+		if abs, err := utils.SubprojectAbsPath(project.Path, *sub); err == nil {
+			targetPath = abs
+		}
+	}
+
 	var scripts []string
-	switch project.Language {
+	switch targetLang {
 	case "javascript":
-		scripts = parsePackageJSONScripts(project.Path)
+		scripts = parsePackageJSONScripts(targetPath)
 		if len(scripts) == 0 {
 			scripts = []string{"dev", "build", "start", "test", "lint", "preview"}
 		}

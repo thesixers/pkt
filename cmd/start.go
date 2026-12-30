@@ -34,6 +34,10 @@ This must be run before using any other pkt commands.`,
 			cfg, err := config.Load()
 			if err == nil && cfg.Initialized {
 				fmt.Println("pkt is already initialized.")
+				fmt.Println("\nChecking database for migrations...")
+				if err := runDBMigration(true); err != nil {
+					return fmt.Errorf("failed to migrate database: %w", err)
+				}
 				fmt.Println("\nConfiguration:")
 				fmt.Printf("  Projects root: %s\n", cfg.ProjectsRoot)
 				fmt.Println("  Default package managers:")
@@ -268,9 +272,12 @@ This must be run before using any other pkt commands.`,
 		}
 		fmt.Println("  Configuration saved to ~/.pkt/config.json")
 
-		// Initialize database
+		// Initialize and migrate database (adopts legacy pkt.db if present)
 		fmt.Println("\nInitializing database...")
-		if err := db.InitDB(); err != nil {
+		if err := runDBMigration(true); err != nil {
+			return fmt.Errorf("failed to migrate database: %w", err)
+		}
+		if err := db.Connect(); err != nil {
 			return fmt.Errorf("failed to initialize database: %w", err)
 		}
 		fmt.Printf("  Database initialized at %s\n", displayDBPath())

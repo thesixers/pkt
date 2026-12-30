@@ -6,8 +6,11 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -30,7 +33,8 @@ var upgradeCmd = &cobra.Command{
 		fmt.Println("🔍 Checking for latest release on GitHub...")
 
 		// Fetch latest release info
-		resp, err := http.Get("https://api.github.com/repos/thesixers/pkt/releases/latest")
+		apiClient := &http.Client{Timeout: 30 * time.Second}
+		resp, err := apiClient.Get("https://api.github.com/repos/thesixers/pkt/releases/latest")
 		if err != nil {
 			return fmt.Errorf("failed to fetch latest release: %w", err)
 		}
@@ -80,7 +84,8 @@ var upgradeCmd = &cobra.Command{
 		fmt.Printf("⬇️  Downloading %s...\n", downloadURL)
 
 		// Download the binary
-		binResp, err := http.Get(downloadURL)
+		dlClient := &http.Client{Timeout: 5 * time.Minute}
+		binResp, err := dlClient.Get(downloadURL)
 		if err != nil {
 			return fmt.Errorf("failed to download binary: %w", err)
 		}
@@ -109,7 +114,10 @@ var upgradeCmd = &cobra.Command{
 			_ = os.Remove(tmpFile)
 			return fmt.Errorf("failed to write binary: %w", err)
 		}
-		_ = out.Close()
+		if err := out.Close(); err != nil {
+			_ = os.Remove(tmpFile)
+			return fmt.Errorf("failed to finalize downloaded binary: %w", err)
+		}
 
 		// Replace the old executable with the new one
 		fmt.Println("🔄 Replacing old version...")
@@ -122,8 +130,47 @@ var upgradeCmd = &cobra.Command{
 		}
 
 		fmt.Printf("\n✨ Successfully upgraded pkt to %s!\n", release.TagName)
+
+		// Run database migration check using the newly installed binary (with in-process fallback).
+		fmt.Println("\nChecking database for migrations...")
+		migCmd := exec.Command(exePath, "migrate")
+		migCmd.Stdout = os.Stdout
+		migCmd.Stderr = os.Stderr
+		if err := migCmd.Run(); err != nil {
+			if fallbackErr := runDBMigration(true); fallbackErr != nil {
+				fmt.Printf("  [!] Warning: database migration check failed: %v\n", fallbackErr)
+			}
+		}
+
+		// Refresh shell autocomplete if the user previously installed it.
+		if hasInstalledAutocomplete() {
+			compCmd := exec.Command(exePath, "completion", "install")
+			compCmd.Stdout = os.Stdout
+			compCmd.Stderr = os.Stderr
+			if err := compCmd.Run(); err != nil {
+				fmt.Printf("  [!] Warning: could not refresh shell autocomplete: %v\n", err)
+			}
+		}
 		return nil
 	},
+}
+
+func hasInstalledAutocomplete() bool {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false
+	}
+	candidates := []string{
+		filepath.Join(home, ".pkt", "completions"),
+		filepath.Join(home, ".local", "share", "bash-completion", "completions", "pkt"),
+		filepath.Join(home, ".config", "fish", "completions", "pkt.fish"),
+	}
+	for _, p := range candidates {
+		if _, err := os.Stat(p); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 func init() {

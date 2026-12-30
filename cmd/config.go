@@ -210,11 +210,16 @@ Examples:
 				return fmt.Errorf("failed to get current directory: %w", err)
 			}
 
-			project, projectErr := db.GetProjectByPath(cwd)
+			project, projectErr := utils.ResolveProjectByCWD(cwd)
+			subprojectFlag, _ := cmd.Flags().GetString("subproject")
 			if isGlobal || projectErr != nil {
 				targetLanguage := languageFlag
 				if targetLanguage == "" && projectErr == nil {
-					targetLanguage = project.Language
+					if sub, subErr := utils.ResolveSubproject(project, cwd, subprojectFlag, false); subErr == nil {
+						targetLanguage = sub.Language
+					} else {
+						targetLanguage = project.Language
+					}
 				}
 				if targetLanguage == "" {
 					targetLanguage, err = promptDefaultPMLanguage()
@@ -236,18 +241,22 @@ Examples:
 				return nil
 			}
 
-			if languageFlag != "" && languageFlag != project.Language {
-				return fmt.Errorf("--language %s does not match the current %s project; use --global to change a language default", languageFlag, project.Language)
+			sub, err := utils.ResolveSubproject(project, cwd, subprojectFlag, true)
+			if err != nil {
+				return err
 			}
-			if pManager.Language() != project.Language {
-				return fmt.Errorf("%s is not a package manager for this %s project", value, project.Language)
+			if languageFlag != "" && languageFlag != sub.Language {
+				return fmt.Errorf("--language %s does not match %s (%s); use --global to change a language default", languageFlag, sub.Name, sub.Language)
+			}
+			if pManager.Language() != sub.Language {
+				return fmt.Errorf("%s is not a package manager for %s (%s)", value, sub.Name, sub.Language)
 			}
 
-			if err := db.UpdateProjectPM(project.ID, pManager.Name()); err != nil {
+			if err := utils.UpdateSubprojectInManifest(project, *sub, sub.Language, pManager.Name()); err != nil {
 				return fmt.Errorf("failed to update project package manager: %w", err)
 			}
 
-			fmt.Printf("✓ Updated package manager for project %s: %s → %s\n", project.Name, project.PackageManager, value)
+			fmt.Printf("✓ Updated package manager for %s (%s): %s → %s\n", project.Name, sub.Name, sub.PM, value)
 
 		case "root":
 			projectsRoot, err := utils.ExpandPath(value)
@@ -527,33 +536,40 @@ Examples:
 		}
 
 		var project *db.Project
+		cwd, _ := os.Getwd()
 		if len(args) >= 2 {
 			project, err = utils.ResolveProject(args[1])
 			if err != nil {
 				return err
 			}
 		} else {
-			cwd, err := os.Getwd()
-			if err != nil {
-				return fmt.Errorf("failed to get current directory: %w", err)
-			}
-			project, err = db.GetProjectByPath(cwd)
+			project, err = utils.ResolveProjectByCWD(cwd)
 			if err != nil {
 				return fmt.Errorf("not inside a tracked project. Specify project: pkt change lang %s <project>", value)
 			}
 		}
 
-		newPM := newLangObj.DetectPackageManager(project.Path)
+		subprojectFlag, _ := cmd.Flags().GetString("subproject")
+		sub, err := utils.ResolveSubproject(project, cwd, subprojectFlag, true)
+		if err != nil {
+			return err
+		}
+		subPath, err := utils.SubprojectAbsPath(project.Path, *sub)
+		if err != nil {
+			return err
+		}
+
+		newPM := newLangObj.DetectPackageManager(subPath)
 		if newPM == "" {
 			newPM = newLangObj.DefaultPackageManager()
 		}
 
-		if err := db.UpdateProjectLang(project.ID, newLangObj.Name(), newPM); err != nil {
+		if err := utils.UpdateSubprojectInManifest(project, *sub, newLangObj.Name(), newPM); err != nil {
 			return fmt.Errorf("failed to update project language: %w", err)
 		}
 
-		fmt.Printf("✓ Updated project %s language: %s → %s\n", project.Name, project.Language, newLangObj.Name())
-		fmt.Printf("  Package Manager: %s → %s\n", project.PackageManager, newPM)
+		fmt.Printf("✓ Updated %s (%s) language: %s → %s\n", project.Name, sub.Name, sub.Language, newLangObj.Name())
+		fmt.Printf("  Package Manager: %s → %s\n", sub.PM, newPM)
 		return nil
 	},
 }
@@ -588,28 +604,51 @@ Examples:
 			if err != nil {
 				return fmt.Errorf("failed to get current directory: %w", err)
 			}
-			project, err = db.GetProjectByPath(cwd)
+			project, err = utils.ResolveProjectByCWD(cwd)
 			if err != nil {
 				return fmt.Errorf("not inside a tracked project. Specify project: pkt change rebuild <project>")
 			}
 		}
 
-		detectedLang, err := lang.Detect(project.Path)
-		if err != nil {
-			return fmt.Errorf("failed to detect project language in %s: %w", project.Path, err)
+		var rootLang, rootPM string
+		if detectedLang, err := lang.Detect(project.Path); err == nil {
+			rootLang = detectedLang.Name()
+			rootPM = detectedLang.DetectPackageManager(project.Path)
 		}
-		detectedPM := detectedLang.DetectPackageManager(project.Path)
-		if detectedPM == "" {
-			detectedPM = detectedLang.DefaultPackageManager()
+		discovered, err := lang.DiscoverSubprojects(project.Path, lang.MaxDiscoverDepth)
+		if err != nil {
+			return fmt.Errorf("failed to scan subprojects in %s: %w", project.Path, err)
+		}
+		if rootLang == "" && len(discovered) == 0 {
+			return fmt.Errorf("failed to detect project language or subprojects in %s", project.Path)
 		}
 
-		if err := db.UpdateProjectLang(project.ID, detectedLang.Name(), detectedPM); err != nil {
+		manifest := utils.BuildPktManifest(project.Name, rootLang, rootPM, discovered)
+		langSummary, pmSummary := utils.SummarizeProjectLanguagePM(manifest.Subprojects)
+		if err := utils.SavePktManifest(project.Path, manifest); err != nil {
+			return fmt.Errorf("failed to save %s: %w", utils.PktManifestFile, err)
+		}
+		if err := db.UpdateProjectLang(project.ID, langSummary, pmSummary); err != nil {
 			return fmt.Errorf("failed to update project configuration: %w", err)
+		}
+		depCount, warnings := utils.SyncAllSubprojectDependencies(project, manifest.Subprojects)
+		for _, w := range warnings {
+			fmt.Printf("⚠️  Warning: %s\n", w)
 		}
 
 		fmt.Printf("✓ Rebuilt configuration for %s:\n", project.Name)
-		fmt.Printf("  Language:        %s → %s\n", project.Language, detectedLang.Name())
-		fmt.Printf("  Package Manager: %s → %s\n", project.PackageManager, detectedPM)
+		fmt.Printf("  Language:        %s → %s\n", project.Language, langSummary)
+		fmt.Printf("  Package Manager: %s → %s\n", project.PackageManager, pmSummary)
+		fmt.Printf("  Manifest:        %s\n", utils.PktManifestFile)
+		if len(manifest.Subprojects) > 1 {
+			fmt.Printf("  Subprojects (%d):\n", len(manifest.Subprojects))
+			for _, s := range manifest.Subprojects {
+				fmt.Printf("    • %s (%s/%s) — %s\n", s.Name, s.Language, s.PM, s.Path)
+			}
+		}
+		if depCount > 0 {
+			fmt.Printf("  Dependencies:    %d synced\n", depCount)
+		}
 		return nil
 	},
 }
@@ -629,7 +668,12 @@ func init() {
 	rootCmd.AddCommand(rebuildRootCmd)
 	changeCmd.Flags().BoolP("global", "g", false, "Change the default package manager instead of the current project")
 	changeCmd.Flags().StringP("language", "l", "", "Language for a default package manager (js, py, go, rs)")
+	changeCmd.Flags().StringP("subproject", "s", "", "Target subproject inside a multi-language project")
 	_ = changeCmd.RegisterFlagCompletionFunc("language", completeLangFlag)
+	_ = changeCmd.RegisterFlagCompletionFunc("subproject", completeSubprojectsForCurrentProject)
+
+	langCmd.Flags().StringP("subproject", "s", "", "Target subproject inside a multi-language project")
+	_ = langCmd.RegisterFlagCompletionFunc("subproject", completeSubprojectsForCurrentProject)
 
 	changeCmd.AddCommand(langCmd)
 	changeCmd.AddCommand(rebuildCmd)

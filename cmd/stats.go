@@ -33,10 +33,32 @@ var statsCmd = &cobra.Command{
 		langSize := make(map[string]int64)
 
 		for _, p := range projects {
-			langCounts[p.Language]++
 			size, _ := utils.GetDirSize(p.Path)
 			totalSize += size
-			langSize[p.Language] += size
+
+			subs := utils.LoadOrBuildSubprojects(p)
+			if len(subs) <= 1 {
+				langName := p.Language
+				if len(subs) == 1 && subs[0].Language != "" {
+					langName = subs[0].Language
+				}
+				langCounts[langName]++
+				langSize[langName] += size
+				continue
+			}
+
+			for _, s := range subs {
+				langCounts[s.Language]++
+				if s.Path == "." {
+					continue
+				}
+				subPath, err := utils.SubprojectAbsPath(p.Path, s)
+				if err != nil {
+					continue
+				}
+				subSize, _ := utils.GetDirSize(subPath)
+				langSize[s.Language] += subSize
+			}
 		}
 
 		fmt.Println("\n\033[1mWorkspace Summary:\033[0m")

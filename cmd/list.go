@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"strings"
 
 	"github.com/dustin/go-humanize"
 	"github.com/genesix/pkt/internal/db"
@@ -34,17 +35,20 @@ Examples:
 		var projects []*db.Project
 		var err error
 
-		// Filter by language if specified
-		if listLangFilter != "" {
-			// Normalize short codes to full names (js -> javascript)
-			fullName := lang.NormalizeName(listLangFilter)
-			projects, err = db.GetProjectsByLanguage(fullName)
-		} else {
-			projects, err = db.ListAllProjects()
-		}
-
+		// Filter by language if specified (checks pkt.json subprojects too)
+		projects, err = db.ListAllProjects()
 		if err != nil {
 			return fmt.Errorf("failed to list projects: %w", err)
+		}
+		if listLangFilter != "" {
+			fullName := lang.NormalizeName(listLangFilter)
+			var matched []*db.Project
+			for _, p := range projects {
+				if utils.HasLanguage(p, fullName) {
+					matched = append(matched, p)
+				}
+			}
+			projects = matched
 		}
 
 		if listNameFilter != "" {
@@ -76,13 +80,14 @@ Examples:
 		t.SetStyle(table.StyleRounded)
 
 		if listAllFlag {
-			t.AppendHeader(table.Row{"NAME", "LANG", "PM", "ID", "SIZE", "PATH"})
+			t.AppendHeader(table.Row{"NAME", "LANG", "PM", "SUBPROJECTS", "ID", "SIZE", "PATH"})
 		} else {
 			t.AppendHeader(table.Row{"NAME", "LANG", "PATH"})
 		}
 
 		for _, project := range projects {
-			shortLang := langToShort(project.Language)
+			subs := utils.LoadOrBuildSubprojects(project)
+			shortLang := formatProjectLanguages(subs)
 
 			if listAllFlag {
 				sizeBytes, _ := utils.GetDirSize(project.Path)
@@ -91,6 +96,7 @@ Examples:
 					project.Name,
 					shortLang,
 					project.PackageManager,
+					len(subs),
 					project.ID,
 					sizeStr,
 					utils.ShortPath(project.Path),
@@ -108,6 +114,19 @@ Examples:
 
 		return nil
 	},
+}
+
+// formatProjectLanguages formats unique subproject languages as short comma-separated codes.
+func formatProjectLanguages(subs []utils.Subproject) string {
+	langs := utils.UniqueLanguages(subs)
+	if len(langs) == 0 {
+		return ""
+	}
+	shorts := make([]string, len(langs))
+	for i, l := range langs {
+		shorts[i] = langToShort(l)
+	}
+	return strings.Join(shorts, ", ")
 }
 
 // langToShort converts full language name to short code

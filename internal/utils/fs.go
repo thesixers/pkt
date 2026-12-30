@@ -7,10 +7,28 @@ import (
 	"strings"
 )
 
+// ValidateProjectName rejects empty, dot, or path-escaping project names.
+func ValidateProjectName(name string) error {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return fmt.Errorf("project name cannot be empty")
+	}
+	if trimmed == "." || trimmed == ".." {
+		return fmt.Errorf("invalid project name %q", name)
+	}
+	if strings.ContainsAny(name, `/\`) || strings.ContainsRune(name, '\x00') {
+		return fmt.Errorf("invalid project name %q: must not contain path separators", name)
+	}
+	return nil
+}
+
 // CreateProjectDir creates a project directory and returns its absolute path
 func CreateProjectDir(root, name string) (string, error) {
 	if strings.TrimSpace(root) == "" {
 		return "", fmt.Errorf("project root directory cannot be empty")
+	}
+	if err := ValidateProjectName(name); err != nil {
+		return "", err
 	}
 
 	// Expand home directory and resolve to absolute path safely
@@ -85,23 +103,42 @@ func ExpandPath(path string) (string, error) {
 	return filepath.Abs(path)
 }
 
-// GetDirSize recursively calculates the total size of a directory
+// GetDirSize recursively calculates the total size of a directory, skipping unreadable entries.
 func GetDirSize(path string) (int64, error) {
 	var size int64
-	err := filepath.Walk(path, func(_ string, info os.FileInfo, err error) error {
-		if err == nil && !info.IsDir() {
+	err := filepath.Walk(path, func(_ string, info os.FileInfo, walkErr error) error {
+		if walkErr != nil {
+			if info != nil && info.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if info != nil && !info.IsDir() {
 			size += info.Size()
 		}
-		return err
+		return nil
 	})
 	return size, err
 }
 
-// ShortPath replaces the user's home directory with ~
+// ShortPath replaces the user's home directory with ~ using a path-separator boundary.
 func ShortPath(path string) string {
 	home, err := os.UserHomeDir()
-	if err == nil && strings.HasPrefix(path, home) {
-		return "~" + strings.TrimPrefix(path, home)
+	if err != nil || home == "" {
+		return path
+	}
+	cleanHome := filepath.Clean(home)
+	cleanPath := filepath.Clean(path)
+	if cleanPath == cleanHome {
+		return "~"
+	}
+	sep := string(os.PathSeparator)
+	prefix := cleanHome
+	if !strings.HasSuffix(prefix, sep) {
+		prefix += sep
+	}
+	if strings.HasPrefix(cleanPath, prefix) {
+		return "~" + sep + strings.TrimPrefix(cleanPath, prefix)
 	}
 	return path
 }

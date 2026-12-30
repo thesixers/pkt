@@ -359,6 +359,25 @@ func TestCatForceOverridesBinaryRefusal(t *testing.T) {
 	}
 }
 
+func TestCatRejectsOversizedFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "huge.txt")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(maxCatFileSize + 1); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	_ = f.Close()
+
+	var buf bytes.Buffer
+	if err := writeCatFile(&buf, path, path, false, catOptions{}); err == nil || !strings.Contains(err.Error(), "10 MiB") {
+		t.Fatalf("expected size limit error, got: %v", err)
+	}
+}
+
 func TestCatLineNumbers(t *testing.T) {
 	var buf bytes.Buffer
 	data := []byte("alpha\nbeta\ngamma\n")

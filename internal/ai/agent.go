@@ -14,6 +14,7 @@ import (
 	"github.com/dustin/go-humanize"
 	"github.com/genesix/pkt/internal/config"
 	"github.com/genesix/pkt/internal/db"
+	"github.com/genesix/pkt/internal/utils"
 	"golang.org/x/term"
 )
 
@@ -136,7 +137,7 @@ var definedTools = []Tool{
 // StartChatSession enters the interactive REPL.
 func StartChatSession(provider string, model string, projectContext string) error {
 	cwd, _ := os.Getwd()
-	project, projectErr := db.GetProjectByPath(cwd)
+	project, projectErr := utils.ResolveProjectByCWD(cwd)
 
 	cfg, _ := config.Load()
 
@@ -172,7 +173,19 @@ func StartChatSession(provider string, model string, projectContext string) erro
 
 	sysPrompt := "You are a powerful Autonomous Coding Agent built inherently into the pkt CLI. You have direct access to the user's terminal and file system. IMPORTANT: If the user asks a question about the project, tools, or environment (like 'list the commands' or 'what is this codebase'), you MUST autonomously use your tools (like run_command, list_dir, or read_file) to find the answer and then report back. However, if the user simply says a generic greeting like 'hello', 'hi', or makes conversational small-talk, reply normally WITHOUT invoking any tools.\n\nCRITICAL CONSTRAINTS:\n1. If the user asks a hypothetical question like 'can you create a file?', NEVER invoke the tool to demonstrate. Just answer 'Yes, I can'.\n2. NEVER invoke state-changing tools ('write_file', 'delete_file', 'make_dir', or destructive 'run_command') without explicitly being told to do so. Always wait for the user to instruct before executing.\n3. SKILLS & LEARNING: You have the ability to learn, remember, and persist new skills, conventions, workflows, or rules using the 'learn_skill' tool. When a user asks you to learn a skill or save reusable instructions, use 'learn_skill'. When a prompt contains an activated skill (#skill-name), you must strictly follow its guidelines."
 	if projectErr == nil {
-		sysPrompt += fmt.Sprintf("\nEnvironment: You are inside a %s project managed natively by %s located entirely at %s.", project.Language, project.PackageManager, project.Path)
+		subs := utils.LoadOrBuildSubprojects(project)
+		if len(subs) > 1 {
+			var parts []string
+			for _, s := range subs {
+				parts = append(parts, fmt.Sprintf("%s (%s/%s at %s)", s.Name, s.Language, s.PM, s.Path))
+			}
+			sysPrompt += fmt.Sprintf("\nEnvironment: You are inside multi-language project %s at %s with subprojects: %s.", project.Name, project.Path, strings.Join(parts, ", "))
+			if matched, ok := utils.MatchSubprojectByCWD(project.Path, cwd, subs); ok {
+				sysPrompt += fmt.Sprintf(" Current working directory is inside subproject %s (%s/%s).", matched.Name, matched.Language, matched.PM)
+			}
+		} else {
+			sysPrompt += fmt.Sprintf("\nEnvironment: You are inside a %s project managed natively by %s located entirely at %s.", project.Language, project.PackageManager, project.Path)
+		}
 	}
 	if projectContext != "" {
 		sysPrompt += fmt.Sprintf("\n\nProject Context:\n%s", projectContext)
@@ -837,7 +850,7 @@ func executeTool(name string, args map[string]interface{}) (string, error) {
 	switch name {
 	case "get_project_info":
 		cwd, _ := os.Getwd()
-		project, err := db.GetProjectByPath(cwd)
+		project, err := utils.ResolveProjectByCWD(cwd)
 		if err != nil {
 			return "Not inside a tracked pkt project folder.", nil
 		}
@@ -845,8 +858,16 @@ func executeTool(name string, args map[string]interface{}) (string, error) {
 		if out, err := exec.Command("git", "rev-parse", "--abbrev-ref", "HEAD").Output(); err == nil {
 			branch = strings.TrimSpace(string(out))
 		}
-		return fmt.Sprintf("Project Name: %s\nLanguage: %s\nPackage Manager: %s\nPath: %s\nGit Branch: %s",
-			project.Name, project.Language, project.PackageManager, project.Path, branch), nil
+		info := fmt.Sprintf("Project Name: %s\nLanguage: %s\nPackage Manager: %s\nPath: %s\nGit Branch: %s",
+			project.Name, project.Language, project.PackageManager, project.Path, branch)
+		subs := utils.LoadOrBuildSubprojects(project)
+		if len(subs) > 1 {
+			info += "\nSubprojects:"
+			for _, s := range subs {
+				info += fmt.Sprintf("\n- %s (%s/%s) at %s", s.Name, s.Language, s.PM, s.Path)
+			}
+		}
+		return info, nil
 
 	case "list_dir":
 		path, _ := args["path"].(string)

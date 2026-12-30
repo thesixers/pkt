@@ -69,7 +69,7 @@ func isNoConfigCmd(cmd *cobra.Command) bool {
 		return false
 	}
 	name := cmd.Name()
-	if name == "start" || name == "version" || name == "help" {
+	if name == "start" || name == "version" || name == "help" || name == "migrate" {
 		return true
 	}
 	for c := cmd; c != nil; c = c.Parent() {

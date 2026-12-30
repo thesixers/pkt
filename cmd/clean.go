@@ -32,30 +32,47 @@ var cleanCmd = &cobra.Command{
 		}
 
 		var targets []target
+		seenPaths := make(map[string]bool)
 		var totalSaved int64
 
 		for _, p := range projects {
-			var dirs []string
-			lang := strings.ToLower(p.Language)
-			switch {
-			case strings.Contains(lang, "javascript") || strings.Contains(lang, "node"):
-				dirs = []string{"node_modules", "dist", "build", ".next"}
-			case strings.Contains(lang, "python"):
-				dirs = []string{"venv", ".venv", "__pycache__"}
-			case strings.Contains(lang, "rust"):
-				dirs = []string{"target"}
-			}
+			subs := utils.LoadOrBuildSubprojects(p)
+			for _, sub := range subs {
+				subPath, err := utils.SubprojectAbsPath(p.Path, sub)
+				if err != nil {
+					continue
+				}
+				var dirs []string
+				l := strings.ToLower(sub.Language)
+				switch {
+				case strings.Contains(l, "javascript") || strings.Contains(l, "node"):
+					dirs = []string{"node_modules", "dist", "build", ".next"}
+				case strings.Contains(l, "python"):
+					dirs = []string{"venv", ".venv", "__pycache__"}
+				case strings.Contains(l, "rust"):
+					dirs = []string{"target"}
+				}
 
-			for _, d := range dirs {
-				candidate := filepath.Join(p.Path, d)
-				if info, err := os.Stat(candidate); err == nil && info.IsDir() {
-					size, _ := utils.GetDirSize(candidate)
-					targets = append(targets, target{
-						ProjectName: p.Name,
-						Path:        candidate,
-						Size:        size,
-					})
-					totalSaved += size
+				label := p.Name
+				if len(subs) > 1 && sub.Path != "." {
+					label = fmt.Sprintf("%s:%s", p.Name, sub.Name)
+				}
+
+				for _, d := range dirs {
+					candidate := filepath.Clean(filepath.Join(subPath, d))
+					if seenPaths[candidate] {
+						continue
+					}
+					if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+						seenPaths[candidate] = true
+						size, _ := utils.GetDirSize(candidate)
+						targets = append(targets, target{
+							ProjectName: label,
+							Path:        candidate,
+							Size:        size,
+						})
+						totalSaved += size
+					}
 				}
 			}
 		}

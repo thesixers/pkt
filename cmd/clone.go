@@ -50,6 +50,9 @@ Examples:
 		if projectName == "" {
 			projectName = extractRepoName(repoURL)
 		}
+		if err := utils.ValidateProjectName(projectName); err != nil {
+			return err
+		}
 
 		// Target directory
 		targetPath := filepath.Join(cfg.ProjectsRoot, projectName)
@@ -68,56 +71,85 @@ Examples:
 			return fmt.Errorf("failed to clone repository: %w", err)
 		}
 
-		// Auto-detect language
-		detectedLang, err := lang.Detect(targetPath)
-		if err != nil {
-			fmt.Printf("⚠️  Could not detect language, defaulting to JavaScript\n")
-			detectedLang, _ = lang.Get("javascript")
+		// Preserve an existing committed pkt.json if present; otherwise auto-detect.
+		var manifest *utils.PktManifest
+		if existing, loadErr := utils.LoadPktManifest(targetPath); loadErr == nil && len(existing.Subprojects) > 0 {
+			manifest = existing
+			if manifest.Name == "" {
+				manifest.Name = projectName
+			}
+		} else {
+			var rootLang, rootPM string
+			if detectedLang, err := lang.Detect(targetPath); err == nil {
+				rootLang = detectedLang.Name()
+				rootPM = detectedLang.DetectPackageManager(targetPath)
+			}
+			discovered, err := lang.DiscoverSubprojects(targetPath, lang.MaxDiscoverDepth)
+			if err != nil {
+				return fmt.Errorf("failed to scan subprojects: %w", err)
+			}
+			if rootLang == "" && len(discovered) == 0 {
+				fmt.Printf("⚠️  Could not detect language, defaulting to JavaScript\n")
+				defaultLang, _ := lang.Get("javascript")
+				rootLang = defaultLang.Name()
+				rootPM = defaultLang.DetectPackageManager(targetPath)
+			}
+			manifest = utils.BuildPktManifest(projectName, rootLang, rootPM, discovered)
+			if err := utils.SavePktManifest(targetPath, manifest); err != nil {
+				fmt.Printf("⚠️  Warning: failed to write %s: %v\n", utils.PktManifestFile, err)
+			}
 		}
-
-		// Detect package manager
-		packageManager := detectedLang.DetectPackageManager(targetPath)
+		langSummary, pmSummary := utils.SummarizeProjectLanguagePM(manifest.Subprojects)
 
 		// Generate project ID
 		projectID := utils.GenerateID()
 
 		// Create project in database
-		project, err := db.CreateProject(projectID, projectName, targetPath, detectedLang.Name(), packageManager)
+		project, err := db.CreateProject(projectID, projectName, targetPath, langSummary, pmSummary)
 		if err != nil {
 			return fmt.Errorf("failed to register project: %w", err)
 		}
 
-		// Sync dependencies
-		deps, parseErr := utils.ParseDependencies(targetPath, detectedLang.Name())
-		if parseErr != nil {
-			fmt.Printf("⚠️  Warning: failed to parse dependencies: %v\n", parseErr)
-		} else if len(deps) > 0 {
-			if syncErr := db.SyncDependencies(project.ID, deps); syncErr != nil {
-				fmt.Printf("⚠️  Warning: failed to sync dependencies: %v\n", syncErr)
-			}
+		// Sync dependencies for all subprojects
+		_, warnings := utils.SyncAllSubprojectDependencies(project, manifest.Subprojects)
+		for _, w := range warnings {
+			fmt.Printf("⚠️  Warning: %s\n", w)
 		}
 
 		fmt.Println()
 		fmt.Printf("✓ Cloned and registered: %s\n", projectName)
 		fmt.Printf("  ID: %s\n", project.ID)
 		fmt.Printf("  Path: %s\n", project.Path)
-		fmt.Printf("  Language: %s\n", detectedLang.DisplayName())
+		fmt.Printf("  Language: %s\n", project.Language)
 		fmt.Printf("  Package Manager: %s\n", project.PackageManager)
+		fmt.Printf("  Manifest: %s\n", utils.PktManifestFile)
+		if len(manifest.Subprojects) > 1 {
+			fmt.Printf("  Subprojects (%d):\n", len(manifest.Subprojects))
+			for _, s := range manifest.Subprojects {
+				fmt.Printf("    • %s (%s/%s) — %s\n", s.Name, s.Language, s.PM, s.Path)
+			}
+		}
 
 		// Optionally run install
 		if cloneInstall {
 			fmt.Println()
 			fmt.Println("📦 Installing dependencies...")
-
-			pkgMgr, err := pm.Get(detectedLang.Name(), packageManager)
-			if err != nil {
-				return fmt.Errorf("failed to get package manager: %w", err)
+			for _, s := range manifest.Subprojects {
+				subPath, err := utils.SubprojectAbsPath(targetPath, s)
+				if err != nil {
+					return err
+				}
+				pkgMgr, err := pm.Get(s.Language, s.PM)
+				if err != nil {
+					return fmt.Errorf("failed to get package manager for %s: %w", s.Name, err)
+				}
+				if len(manifest.Subprojects) > 1 {
+					fmt.Printf("  → %s (%s/%s)\n", s.Name, s.Language, s.PM)
+				}
+				if err := pkgMgr.Install(subPath); err != nil {
+					return fmt.Errorf("failed to install dependencies for %s: %w", s.Name, err)
+				}
 			}
-
-			if err := pkgMgr.Install(targetPath); err != nil {
-				return fmt.Errorf("failed to install dependencies: %w", err)
-			}
-
 			fmt.Println("✓ Dependencies installed")
 		}
 

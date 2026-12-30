@@ -13,11 +13,12 @@ CREATE TABLE IF NOT EXISTS projects (
 CREATE TABLE IF NOT EXISTS dependencies (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    subproject TEXT NOT NULL DEFAULT '.',
     name TEXT NOT NULL,
     version TEXT NOT NULL,
     dep_type TEXT NOT NULL CHECK (dep_type IN ('prod', 'dev')),
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE(project_id, name)
+    UNIQUE(project_id, subproject, name)
 );
 
 -- Create indexes for better query performance

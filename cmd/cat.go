@@ -75,6 +75,8 @@ func validateCatOptions(options catOptions) error {
 	return nil
 }
 
+const maxCatFileSize = 10 * 1024 * 1024 // 10 MiB safety cap unless --force is set
+
 func writeCatFile(writer io.Writer, path, displayName string, header bool, options catOptions) error {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -82,6 +84,9 @@ func writeCatFile(writer io.Writer, path, displayName string, header bool, optio
 	}
 	if info.IsDir() {
 		return fmt.Errorf("is a directory; use pkt ls")
+	}
+	if !options.force && info.Size() > maxCatFileSize {
+		return fmt.Errorf("file is larger than 10 MiB (%d bytes); use --force to print it", info.Size())
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {

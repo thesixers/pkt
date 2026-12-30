@@ -24,6 +24,7 @@ func TestDBPathDefault(t *testing.T) {
 
 func TestDBPathEnvOverride(t *testing.T) {
 	customDir := t.TempDir()
+	t.Setenv("PKT_CONFIG_PATH", "")
 	t.Setenv("PKT_CONFIG_DIR", customDir)
 
 	got, err := DBPath()
@@ -33,6 +34,18 @@ func TestDBPathEnvOverride(t *testing.T) {
 	want := filepath.Join(customDir, "pkt2.db")
 	if got != want {
 		t.Errorf("DBPath() = %q, want %q", got, want)
+	}
+
+	// PKT_CONFIG_PATH takes precedence over PKT_CONFIG_DIR.
+	cfgDir := t.TempDir()
+	t.Setenv("PKT_CONFIG_PATH", filepath.Join(cfgDir, "config.json"))
+	gotPath, err := DBPath()
+	if err != nil {
+		t.Fatalf("DBPath(PKT_CONFIG_PATH) error = %v", err)
+	}
+	wantPath := filepath.Join(cfgDir, "pkt2.db")
+	if gotPath != wantPath {
+		t.Errorf("DBPath(PKT_CONFIG_PATH) = %q, want %q", gotPath, wantPath)
 	}
 }
 

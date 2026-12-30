@@ -19,7 +19,7 @@ func ResolveProject(input string) (*db.Project, error) {
 		if err != nil {
 			return nil, fmt.Errorf("failed to get current directory: %w", err)
 		}
-		return db.GetProjectByPath(cwd)
+		return ResolveProjectByCWD(cwd)
 	}
 
 	// Case 2: Try by ID (ULID format)
@@ -89,6 +89,73 @@ func isULID(s string) bool {
 // GenerateID generates a new ULID for a project
 func GenerateID() string {
 	return strings.ToUpper(ulid.Make().String())
+}
+
+// ResolveProjectByCWD returns the project matching cwd or its nearest tracked ancestor.
+func ResolveProjectByCWD(cwd string) (*db.Project, error) {
+	return db.GetProjectByPathOrAncestor(cwd)
+}
+
+// ResolveSubproject chooses the target subproject inside project for cwd or an explicit flag.
+// When multiple subprojects exist and cwd is at the project root with no "." entry, it prompts
+// interactively if allowPrompt is true (otherwise returns an error listing valid names).
+func ResolveSubproject(project *db.Project, cwd, subprojectFlag string, allowPrompt bool) (*Subproject, error) {
+	subs := LoadOrBuildSubprojects(project)
+	if len(subs) == 0 {
+		return nil, fmt.Errorf("no subprojects configured for project %q", project.Name)
+	}
+
+	if strings.TrimSpace(subprojectFlag) != "" {
+		sub, ok := FindSubproject(subs, subprojectFlag)
+		if !ok {
+			return nil, fmt.Errorf("subproject %q not found in %s (available: %s)", subprojectFlag, project.Name, formatSubprojectNames(subs))
+		}
+		return sub, nil
+	}
+
+	if len(subs) == 1 {
+		return &subs[0], nil
+	}
+
+	if matched, ok := MatchSubprojectByCWD(project.Path, cwd, subs); ok {
+		return matched, nil
+	}
+
+	if !allowPrompt {
+		return nil, fmt.Errorf("multiple subprojects in %s; specify --subproject/-s (%s)", project.Name, formatSubprojectNames(subs))
+	}
+
+	return selectSubproject(project.Name, subs)
+}
+
+func selectSubproject(projectName string, subs []Subproject) (*Subproject, error) {
+	options := make([]string, len(subs))
+	for i, s := range subs {
+		options[i] = fmt.Sprintf("%s (%s/%s) - %s", s.Name, s.Language, s.PM, s.Path)
+	}
+
+	var selected string
+	prompt := &survey.Select{
+		Message: fmt.Sprintf("Project '%s' has multiple subprojects. Select one:", projectName),
+		Options: options,
+	}
+	if err := survey.AskOne(prompt, &selected); err != nil {
+		return nil, fmt.Errorf("subproject selection cancelled: %w", err)
+	}
+	for i, opt := range options {
+		if opt == selected {
+			return &subs[i], nil
+		}
+	}
+	return nil, fmt.Errorf("invalid subproject selection")
+}
+
+func formatSubprojectNames(subs []Subproject) string {
+	names := make([]string, len(subs))
+	for i, s := range subs {
+		names[i] = s.Name
+	}
+	return strings.Join(names, ", ")
 }
 
 // ResolvePktPath takes a string like "@my-project/src/index.js" or "./local.txt"

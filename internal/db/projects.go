@@ -3,6 +3,9 @@ package db
 import (
 	"database/sql"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -319,5 +322,79 @@ func RenameProjectWithPath(id, newName, newPath string) error {
 		return fmt.Errorf("project not found")
 	}
 
+	return nil
+}
+
+// GetProjectByPathOrAncestor returns the project matching targetPath exactly,
+// or the longest tracked project path that contains targetPath.
+func GetProjectByPathOrAncestor(targetPath string) (*Project, error) {
+	if DB == nil {
+		return nil, fmt.Errorf("database not connected")
+	}
+
+	cleanTarget := filepath.Clean(targetPath)
+	if project, err := GetProjectByPath(cleanTarget); err == nil {
+		return project, nil
+	}
+
+	projects, err := ListAllProjects()
+	if err != nil {
+		return nil, err
+	}
+
+	sep := string(os.PathSeparator)
+	var best *Project
+	bestLen := -1
+	for _, p := range projects {
+		cleanP := filepath.Clean(p.Path)
+		prefix := cleanP
+		if !strings.HasSuffix(prefix, sep) {
+			prefix += sep
+		}
+		if (cleanTarget == cleanP || strings.HasPrefix(cleanTarget, prefix)) && len(cleanP) > bestLen {
+			best = p
+			bestLen = len(cleanP)
+		}
+	}
+	if best == nil {
+		return nil, fmt.Errorf("project not found")
+	}
+	return best, nil
+}
+
+// ReplaceJoinedProjects atomically removes oldIDs and inserts newProject when
+// joining multiple existing standalone projects into one folder/project.
+func ReplaceJoinedProjects(oldIDs []string, newProject *Project) error {
+	if DB == nil {
+		return fmt.Errorf("database not connected")
+	}
+
+	tx, err := DB.Begin()
+	if err != nil {
+		return fmt.Errorf("failed to start transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, id := range oldIDs {
+		if _, err := tx.Exec("DELETE FROM projects WHERE id = ?", id); err != nil {
+			return fmt.Errorf("failed to remove old project %s: %w", id, err)
+		}
+	}
+
+	createdAt := newProject.CreatedAt
+	if createdAt.IsZero() {
+		createdAt = time.Now()
+		newProject.CreatedAt = createdAt
+	}
+	if _, err := tx.Exec(
+		`INSERT INTO projects (id, name, path, language, package_manager, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		newProject.ID, newProject.Name, newProject.Path, newProject.Language, newProject.PackageManager, createdAt,
+	); err != nil {
+		return fmt.Errorf("failed to insert joined project: %w", err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("failed to commit transaction: %w", err)
+	}
 	return nil
 }

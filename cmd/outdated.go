@@ -16,60 +16,91 @@ import (
 	"github.com/spf13/cobra"
 )
 
+var outdatedSubproject string
+
 var outdatedCmd = &cobra.Command{
 	Use:   "outdated [project]",
 	Short: "Check for outdated dependencies",
 	Long: `Check for outdated dependencies in a project.
-If no project is specified, uses the current directory.
+If no project is specified, uses the current directory (or matching subproject).
 
 Supports: JavaScript (npm/pnpm), Python (pip/poetry), Go, Rust
 
 Examples:
-  pkt outdated           # Check current project
-  pkt outdated my-app    # Check specific project`,
+  pkt outdated             # Check current project (all subprojects at root)
+  pkt outdated -s backend  # Check one subproject
+  pkt outdated my-app      # Check specific project`,
 	Args:              cobra.MaximumNArgs(1),
 	ValidArgsFunction: completeProjects,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		var project *db.Project
 		var err error
-		var projectPath string
+		cwd, _ := os.Getwd()
 
-		// Determine which project to use
 		if len(args) == 0 {
-			// Use current directory
-			cwd, err := os.Getwd()
-			if err != nil {
-				return fmt.Errorf("failed to get current directory: %w", err)
-			}
-			project, err = db.GetProjectByPath(cwd)
+			project, err = utils.ResolveProjectByCWD(cwd)
 			if err != nil {
 				return fmt.Errorf("not in a tracked project")
 			}
-			projectPath = cwd
 		} else {
-			// Resolve from argument
 			project, err = utils.ResolveProject(args[0])
 			if err != nil {
 				return err
 			}
-			projectPath = project.Path
 		}
 
-		fmt.Printf("📦 Checking outdated dependencies for %s...\n\n", project.Name)
-
-		// Run language-specific outdated check
-		switch project.Language {
-		case "javascript":
-			return checkOutdatedJS(projectPath, project.PackageManager)
-		case "python":
-			return checkOutdatedPython(projectPath, project.PackageManager)
-		case "go":
-			return checkOutdatedGo(projectPath)
-		case "rust":
-			return checkOutdatedRust(projectPath)
-		default:
-			return fmt.Errorf("outdated check not supported for %s", project.Language)
+		subs := utils.LoadOrBuildSubprojects(project)
+		var targets []utils.Subproject
+		if outdatedSubproject != "" {
+			sub, ok := utils.FindSubproject(subs, outdatedSubproject)
+			if !ok {
+				return fmt.Errorf("subproject %q not found in %s", outdatedSubproject, project.Name)
+			}
+			targets = []utils.Subproject{*sub}
+		} else if len(subs) == 1 {
+			targets = subs
+		} else if len(args) == 0 && filepath.Clean(cwd) != filepath.Clean(project.Path) {
+			if matched, ok := utils.MatchSubprojectByCWD(project.Path, cwd, subs); ok {
+				targets = []utils.Subproject{*matched}
+			} else {
+				targets = subs
+			}
+		} else {
+			targets = subs
 		}
+
+		for idx, sub := range targets {
+			subPath, err := utils.SubprojectAbsPath(project.Path, sub)
+			if err != nil {
+				return err
+			}
+			if idx > 0 {
+				fmt.Println()
+			}
+			if len(subs) > 1 {
+				fmt.Printf("📦 Checking outdated dependencies for %s (%s — %s/%s)...\n\n", project.Name, sub.Name, sub.Language, sub.PM)
+			} else {
+				fmt.Printf("📦 Checking outdated dependencies for %s...\n\n", project.Name)
+			}
+
+			switch sub.Language {
+			case "javascript":
+				err = checkOutdatedJS(subPath, sub.PM)
+			case "python":
+				err = checkOutdatedPython(subPath, sub.PM)
+			case "go":
+				err = checkOutdatedGo(subPath)
+			case "rust":
+				err = checkOutdatedRust(subPath)
+			default:
+				err = fmt.Errorf("outdated check not supported for %s", sub.Language)
+			}
+			if err != nil {
+				return err
+			}
+		}
+
+		return nil
 	},
 }
 
@@ -233,5 +264,7 @@ func checkOutdatedRust(workDir string) error {
 }
 
 func init() {
+	outdatedCmd.Flags().StringVarP(&outdatedSubproject, "subproject", "s", "", "Target subproject inside a multi-language project")
+	_ = outdatedCmd.RegisterFlagCompletionFunc("subproject", completeSubprojectsForCurrentProject)
 	rootCmd.AddCommand(outdatedCmd)
 }

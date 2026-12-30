@@ -143,6 +143,7 @@ pkt compiles to a single binary with no external dependencies:
 | `pkt open <project>`          | Open project in configured editor                      |
 | `pkt delete <project>`        | Delete project from filesystem and database            |
 | `pkt rename <project>`        | Rename a tracked project                               |
+| `pkt join <p1> <p2...>`       | Join existing projects into one multi-language project |
 | `pkt info <project>`          | Display project details and docs (supports field flags) |
 | `pkt stats`                   | Show footprint analytics covering your root domains    |
 | `pkt status`                  | Display dynamic git uncommitted states deeply          |
@@ -429,8 +430,9 @@ pkt/
 
 ## Safety
 
-- pkt **only modifies** manifest files (package.json, requirements.txt, etc.)
-- Never touches source files or configs
+- pkt **only modifies** manifest files (`package.json`, `requirements.txt`, etc.) and its own `pkt.json` project descriptor
+- Never touches source files or other configs
+- `pkt join` / `pkt group` preserves nested `.git` directories untouched (with a warning)
 - Database always syncs from filesystem
 - Duplicate names resolved interactively
 

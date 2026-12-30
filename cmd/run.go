@@ -8,8 +8,8 @@ import (
 	"strings"
 
 	"github.com/genesix/pkt/internal/config"
-	"github.com/genesix/pkt/internal/db"
 	"github.com/genesix/pkt/internal/pm"
+	"github.com/genesix/pkt/internal/utils"
 	"github.com/spf13/cobra"
 )
 
@@ -39,6 +39,22 @@ Examples:
 			return cmd.Help()
 		}
 
+		// Parse optional leading -s / --subproject flag before target splitting.
+		var subprojectFlag string
+		for len(args) > 0 {
+			if (args[0] == "-s" || args[0] == "--subproject") && len(args) >= 2 {
+				subprojectFlag = args[1]
+				args = args[2:]
+				continue
+			}
+			if strings.HasPrefix(args[0], "--subproject=") {
+				subprojectFlag = strings.TrimPrefix(args[0], "--subproject=")
+				args = args[1:]
+				continue
+			}
+			break
+		}
+
 		// Split positional args
 		targetIdx := -1
 		for i, arg := range args {
@@ -61,15 +77,37 @@ Examples:
 			return fmt.Errorf("failed to get current directory: %w", err)
 		}
 
-		project, projectErr := db.GetProjectByPath(cwd)
+		project, projectErr := utils.ResolveProjectByCWD(cwd)
 		inTrackedProject := (projectErr == nil)
+
+		// Check if target is a file or directory (prefer explicit -s subproject dir first)
+		if inTrackedProject && subprojectFlag != "" {
+			if sub, err := utils.ResolveSubproject(project, cwd, subprojectFlag, false); err == nil {
+				if subPath, pathErr := utils.SubprojectAbsPath(project.Path, *sub); pathErr == nil {
+					candidate := filepath.Join(subPath, target)
+					if info, err := os.Stat(candidate); err == nil {
+						if pManager, pmErr := pm.Get(sub.Language, sub.PM); pmErr == nil {
+							if info.IsDir() {
+								if pManager.Language() == "go" {
+									return pManager.RunFile(subPath, "./"+target, interpFlags, scriptArgs)
+								}
+								return fmt.Errorf("cannot run a directory directly except for Go projects")
+							}
+							return pManager.RunFile(subPath, target, interpFlags, scriptArgs)
+						}
+					}
+				}
+			}
+		}
 
 		// Check if target is a file or directory
 		info, statErr := os.Stat(target)
 		if statErr == nil {
 			var pManager pm.PackageManager
 			if inTrackedProject {
-				pManager, _ = pm.Get(project.Language, project.PackageManager)
+				if sub, err := utils.ResolveSubproject(project, cwd, subprojectFlag, false); err == nil {
+					pManager, _ = pm.Get(sub.Language, sub.PM)
+				}
 			}
 
 			// If untracked or unknown PM, infer from extension
@@ -110,27 +148,36 @@ Examples:
 			return fmt.Errorf("'%s' is not a file, and you are not in a tracked project. Run 'pkt init .' first", target)
 		}
 
-		pManager, err := pm.Get(project.Language, project.PackageManager)
+		sub, err := utils.ResolveSubproject(project, cwd, subprojectFlag, true)
+		if err != nil {
+			return err
+		}
+		subPath, err := utils.SubprojectAbsPath(project.Path, *sub)
+		if err != nil {
+			return err
+		}
+
+		pManager, err := pm.Get(sub.Language, sub.PM)
 		if err != nil {
 			return err
 		}
 
 		if target == "." {
-			target = getDefaultTarget(project.Language, cwd)
+			target = getDefaultTarget(sub.Language, subPath)
 			if target == "" {
-				return fmt.Errorf("no default run target found for this project")
+				return fmt.Errorf("no default run target found for %s", sub.Name)
 			}
-			_, err := os.Stat(target)
+			_, err := os.Stat(filepath.Join(subPath, target))
 			if err == nil {
-				return pManager.RunFile(cwd, target, interpFlags, scriptArgs)
+				return pManager.RunFile(subPath, target, interpFlags, scriptArgs)
 			}
-			return pManager.Run(cwd, target, scriptArgs)
+			return pManager.Run(subPath, target, scriptArgs)
 		}
 
 		// Try running as a script/keyword
-		err = pManager.Run(cwd, target, append(interpFlags, scriptArgs...))
-		if err != nil && project.Language == "javascript" {
-			suggestJSScripts(cwd, target)
+		err = pManager.Run(subPath, target, append(interpFlags, scriptArgs...))
+		if err != nil && sub.Language == "javascript" {
+			suggestJSScripts(subPath, target)
 		}
 		return err
 	},

@@ -4,7 +4,7 @@ import (
 	"os"
 
 	"github.com/genesix/pkt/internal/ai"
-	"github.com/genesix/pkt/internal/db"
+	"github.com/genesix/pkt/internal/utils"
 	"github.com/spf13/cobra"
 )
 
@@ -19,7 +19,7 @@ var chatCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		cwd, _ := os.Getwd()
 		var info string
-		if project, err := db.GetProjectByPath(cwd); err == nil {
+		if project, err := utils.ResolveProjectByCWD(cwd); err == nil {
 			info = extractProjectInfo(project.Path)
 			if len(info) > 1500 {
 				info = info[:1500] + "..."

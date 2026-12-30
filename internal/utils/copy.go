@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 )
 
-// CopyFile copies a single file from src to dst.
-func CopyFile(src, dst string) error {
+// CopyFile copies a single regular file from src to dst, preserving permissions.
+func CopyFile(src, dst string) (retErr error) {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
@@ -16,48 +16,60 @@ func CopyFile(src, dst string) error {
 		_ = in.Close()
 	}()
 
-	// Ensure destination directory exists
+	info, err := in.Stat()
+	if err != nil {
+		return err
+	}
+
 	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
 		return err
 	}
 
-	out, err := os.Create(dst)
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode())
 	if err != nil {
 		return err
 	}
 	defer func() {
-		_ = out.Close()
+		if closeErr := out.Close(); closeErr != nil && retErr == nil {
+			retErr = closeErr
+		}
 	}()
 
 	if _, err = io.Copy(out, in); err != nil {
 		return err
 	}
 
-	// Sync to disk
 	if err := out.Sync(); err != nil {
 		return err
 	}
 
-	// Preserve permissions
-	info, err := os.Stat(src)
-	if err != nil {
-		return err
-	}
-	
 	return os.Chmod(dst, info.Mode())
 }
 
-// CopyDir recursively copies a directory tree from src to dst.
+// CopySymlink copies a symbolic link from src to dst without following its target.
+func CopySymlink(src, dst string) error {
+	target, err := os.Readlink(src)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+		return err
+	}
+	_ = os.Remove(dst)
+	return os.Symlink(target, dst)
+}
+
+// CopyDir recursively copies a directory tree from src to dst, preserving symlinks.
 func CopyDir(src string, dst string) error {
 	src = filepath.Clean(src)
 	dst = filepath.Clean(dst)
 
-	info, err := os.Stat(src)
+	info, err := os.Lstat(src)
 	if err != nil {
 		return err
 	}
-	
-	if err := os.MkdirAll(dst, info.Mode()); err != nil {
+
+	if err := os.MkdirAll(dst, info.Mode().Perm()); err != nil {
 		return err
 	}
 
@@ -70,26 +82,34 @@ func CopyDir(src string, dst string) error {
 		srcPath := filepath.Join(src, entry.Name())
 		dstPath := filepath.Join(dst, entry.Name())
 
+		if entry.Type()&os.ModeSymlink != 0 {
+			if err := CopySymlink(srcPath, dstPath); err != nil {
+				return err
+			}
+			continue
+		}
 		if entry.IsDir() {
 			if err := CopyDir(srcPath, dstPath); err != nil {
 				return err
 			}
-		} else {
-			if err := CopyFile(srcPath, dstPath); err != nil {
-				return err
-			}
+			continue
+		}
+		if err := CopyFile(srcPath, dstPath); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// CopyItem intelligently copies a file or directory.
+// CopyItem intelligently copies a file, symlink, or directory.
 func CopyItem(src, dst string) error {
-	info, err := os.Stat(src)
+	info, err := os.Lstat(src)
 	if err != nil {
 		return err
 	}
-
+	if info.Mode()&os.ModeSymlink != 0 {
+		return CopySymlink(src, dst)
+	}
 	if info.IsDir() {
 		return CopyDir(src, dst)
 	}

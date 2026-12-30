@@ -13,13 +13,14 @@ import (
 )
 
 type infoFlags struct {
-	lang bool
-	pm   bool
-	path bool
-	docs bool
-	name bool
-	size bool
-	id   bool
+	lang        bool
+	pm          bool
+	path        bool
+	docs        bool
+	name        bool
+	size        bool
+	id          bool
+	subprojects bool
 }
 
 var infoOpts infoFlags
@@ -50,10 +51,12 @@ order: name, id, language, pm, path, size, docs.`,
 
 		// Determine whether any field flag was set.
 		fieldMode := infoOpts.name || infoOpts.id || infoOpts.lang ||
-			infoOpts.pm || infoOpts.path || infoOpts.size || infoOpts.docs
+			infoOpts.pm || infoOpts.path || infoOpts.size || infoOpts.docs || infoOpts.subprojects
+
+		subs := utils.LoadOrBuildSubprojects(project)
 
 		if !fieldMode {
-			// ── Full display (original behaviour) ──────────────────────────
+			// ── Full display ───────────────────────────────────────────────
 			sizeBytes, _ := utils.GetDirSize(project.Path)
 			sizeStr := humanize.Bytes(uint64(sizeBytes))
 
@@ -63,6 +66,12 @@ order: name, id, language, pm, path, size, docs.`,
 			fmt.Printf("PM:       %s\n", project.PackageManager)
 			fmt.Printf("Size:     %s\n", sizeStr)
 			fmt.Printf("Path:     %s\n", utils.ShortPath(project.Path))
+			if len(subs) > 1 {
+				fmt.Printf("Subprojects (%d):\n", len(subs))
+				for _, s := range subs {
+					fmt.Printf("  • %s (%s/%s) — %s\n", s.Name, s.Language, s.PM, s.Path)
+				}
+			}
 			fmt.Println(strings.Repeat("-", 40))
 
 			infoText := extractProjectInfo(project.Path)
@@ -95,6 +104,11 @@ order: name, id, language, pm, path, size, docs.`,
 		if infoOpts.size {
 			sizeBytes, _ := utils.GetDirSize(project.Path)
 			fmt.Println(humanize.Bytes(uint64(sizeBytes)))
+		}
+		if infoOpts.subprojects {
+			for _, s := range subs {
+				fmt.Println(s.Name)
+			}
 		}
 		if infoOpts.docs {
 			infoText := extractProjectInfo(project.Path)
@@ -243,4 +257,5 @@ func init() {
 	infoCmd.Flags().BoolVarP(&infoOpts.name, "name", "n", false, "Print the project name")
 	infoCmd.Flags().BoolVarP(&infoOpts.size, "size", "s", false, "Print the project size on disk")
 	infoCmd.Flags().BoolVarP(&infoOpts.id, "id", "i", false, "Print the project ID")
+	infoCmd.Flags().BoolVar(&infoOpts.subprojects, "subprojects", false, "Print subproject names (one per line)")
 }

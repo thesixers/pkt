@@ -417,9 +417,11 @@ func Save(cfg *Config) error {
 		return fmt.Errorf("failed to marshal config: %w", err)
 	}
 
-	if err := os.WriteFile(path, data, 0644); err != nil {
+	if err := os.WriteFile(path, data, 0600); err != nil {
 		return fmt.Errorf("failed to write config: %w", err)
 	}
+	// Ensure existing files with looser permissions are tightened (contains API keys).
+	_ = os.Chmod(path, 0600)
 
 	return nil
 }
