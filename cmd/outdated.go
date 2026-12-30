@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/genesix/pkt/internal/db"
+	"github.com/genesix/pkt/internal/pm"
 	"github.com/genesix/pkt/internal/utils"
 	"github.com/jedib0t/go-pretty/v6/table"
 	"github.com/spf13/cobra"
@@ -93,12 +96,16 @@ func checkOutdatedJS(workDir, pm string) error {
 }
 
 // Python outdated check
-func checkOutdatedPython(workDir, pm string) error {
+func checkOutdatedPython(workDir, pkgMgr string) error {
 	var cmd *exec.Cmd
-	switch pm {
+	switch pkgMgr {
 	case "pip":
-		// Use venv pip if available
-		venvPip := workDir + "/venv/bin/pip"
+		// Use venv pip if available (.venv preferred, legacy venv fallback)
+		venvDir := pm.PythonVenvPath(workDir)
+		venvPip := filepath.Join(venvDir, "bin", "pip")
+		if runtime.GOOS == "windows" {
+			venvPip = filepath.Join(venvDir, "Scripts", "pip.exe")
+		}
 		if _, err := os.Stat(venvPip); err == nil {
 			cmd = exec.Command(venvPip, "list", "--outdated", "--format=json")
 		} else {

@@ -15,13 +15,22 @@ var schemaSQL string
 
 var DB *sql.DB
 
-// dbPath returns the path to the SQLite database file
+// dbPath returns the path to the SQLite database file.
+// Honors PKT_CONFIG_DIR when set, matching internal/config.
 func dbPath() (string, error) {
+	if customDir := os.Getenv("PKT_CONFIG_DIR"); customDir != "" {
+		return filepath.Join(customDir, "pkt2.db"), nil
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("failed to get home directory: %w", err)
 	}
 	return filepath.Join(home, ".pkt", "pkt2.db"), nil
+}
+
+// DBPath returns the resolved path to the SQLite database file.
+func DBPath() (string, error) {
+	return dbPath()
 }
 
 // Connect establishes a connection to the SQLite database
@@ -96,7 +105,7 @@ func Close() error {
 
 // SetConfig is kept for API compatibility but is no longer needed for SQLite
 func SetConfig(cfg interface{}) {
-	// No-op for SQLite - database path is fixed at ~/.pkt/pkt.db
+	// No-op for SQLite - database path is ~/.pkt/pkt2.db (or $PKT_CONFIG_DIR/pkt2.db)
 }
 
 // TestConnection tests the database connection without storing it

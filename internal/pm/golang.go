@@ -1,6 +1,10 @@
 package pm
 
-import "os/exec"
+import (
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
 
 // GoMod implements PackageManager for Go modules
 type GoMod struct{}
@@ -24,8 +28,18 @@ func (g *GoMod) Add(workDir string, packages []string, dev bool) error {
 }
 
 func (g *GoMod) Remove(workDir string, packages []string) error {
-	// In Go, we remove by editing go.mod and running go mod tidy
-	// For now, just run go mod tidy after manual removal
+	for _, pkg := range packages {
+		mod := strings.TrimSpace(pkg)
+		if idx := strings.Index(mod, "@"); idx >= 0 {
+			mod = strings.TrimSpace(mod[:idx])
+		}
+		if mod == "" {
+			continue
+		}
+		if err := runCommand("go", []string{"mod", "edit", "-droprequire=" + mod}, workDir); err != nil {
+			return err
+		}
+	}
 	return runCommandInteractive("go", []string{"mod", "tidy"}, workDir)
 }
 
@@ -33,10 +47,16 @@ func (g *GoMod) Install(workDir string) error {
 	return runCommandInteractive("go", []string{"mod", "download"}, workDir)
 }
 
+func defaultGoModuleName(workDir string) string {
+	name := strings.TrimSpace(filepath.Base(workDir))
+	if name == "" || name == "." || name == "/" || name == `\` {
+		return "project"
+	}
+	return strings.ReplaceAll(name, " ", "-")
+}
+
 func (g *GoMod) Init(workDir string) error {
-	// Note: module name should be specified by the user
-	// Using a placeholder that they can edit
-	return runCommand("go", []string{"mod", "init", "example.com/project"}, workDir)
+	return runCommand("go", []string{"mod", "init", defaultGoModuleName(workDir)}, workDir)
 }
 
 func (g *GoMod) Run(workDir string, script string, args []string) error {

@@ -398,3 +398,54 @@ func TestRenameProjectNotFound(t *testing.T) {
 		t.Error("Expected error when renaming non-existent project, got nil")
 	}
 }
+
+func TestProjectUpdatedAtOnMutations(t *testing.T) {
+	const past = "2020-01-01 00:00:00"
+
+	cases := []struct {
+		name   string
+		mutate func(id string) error
+	}{
+		{
+			name:   "UpdateProjectPM",
+			mutate: func(id string) error { return UpdateProjectPM(id, "npm") },
+		},
+		{
+			name:   "UpdateProjectLang",
+			mutate: func(id string) error { return UpdateProjectLang(id, "go", "go") },
+		},
+		{
+			name:   "RenameProject",
+			mutate: func(id string) error { return RenameProject(id, "renamed") },
+		},
+		{
+			name:   "RenameProjectWithPath",
+			mutate: func(id string) error { return RenameProjectWithPath(id, "renamed-path", "/tmp/renamed-path") },
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			setupTestDB(t)
+
+			const id = "TS001"
+			if _, err := CreateProject(id, "orig", "/tmp/orig", "javascript", "pnpm"); err != nil {
+				t.Fatalf("CreateProject() error = %v", err)
+			}
+			if _, err := DB.Exec("UPDATE projects SET updated_at = ? WHERE id = ?", past, id); err != nil {
+				t.Fatalf("set past updated_at error = %v", err)
+			}
+			if err := tc.mutate(id); err != nil {
+				t.Fatalf("%s() error = %v", tc.name, err)
+			}
+
+			var updatedAt string
+			if err := DB.QueryRow("SELECT updated_at FROM projects WHERE id = ?", id).Scan(&updatedAt); err != nil {
+				t.Fatalf("query updated_at error = %v", err)
+			}
+			if updatedAt <= past {
+				t.Errorf("%s() did not advance updated_at: got %q, want > %q", tc.name, updatedAt, past)
+			}
+		})
+	}
+}

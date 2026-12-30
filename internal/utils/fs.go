@@ -9,17 +9,18 @@ import (
 
 // CreateProjectDir creates a project directory and returns its absolute path
 func CreateProjectDir(root, name string) (string, error) {
-	// Expand home directory if needed
-	if root[:2] == "~/" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", fmt.Errorf("failed to get home directory: %w", err)
-		}
-		root = filepath.Join(home, root[2:])
+	if strings.TrimSpace(root) == "" {
+		return "", fmt.Errorf("project root directory cannot be empty")
+	}
+
+	// Expand home directory and resolve to absolute path safely
+	expandedRoot, err := ExpandPath(root)
+	if err != nil {
+		return "", err
 	}
 
 	// Create absolute path
-	projectPath := filepath.Join(root, name)
+	projectPath := filepath.Join(expandedRoot, name)
 
 	// Check if directory already exists
 	if _, err := os.Stat(projectPath); err == nil {

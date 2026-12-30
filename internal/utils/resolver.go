@@ -121,8 +121,9 @@ func ResolvePktPath(input string) (string, error) {
 		return "", fmt.Errorf("could not resolve project '%s' from path '%s': %w", projectName, input, err)
 	}
 
+	cleanProjPath := filepath.Clean(proj.Path)
 	if relativePath == "" {
-		return filepath.Clean(proj.Path), nil
+		return cleanProjPath, nil
 	}
 
 	cleanRelativePath := filepath.Clean(relativePath)
@@ -130,10 +131,55 @@ func ResolvePktPath(input string) (string, error) {
 		return "", fmt.Errorf("project path %q escapes the root of project %q", input, projectName)
 	}
 
-	resolved := filepath.Join(proj.Path, cleanRelativePath)
-	rel, err := filepath.Rel(proj.Path, resolved)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	resolved := filepath.Join(cleanProjPath, cleanRelativePath)
+	if !isWithinRoot(cleanProjPath, resolved) {
+		return "", fmt.Errorf("project path %q escapes the root of project %q", input, projectName)
+	}
+
+	// Guard against symlink escapes, walking upward with os.Lstat so
+	// non-existent target suffixes are still validated against their deepest
+	// existing ancestor while dangling symlinks fail closed.
+	realProjPath, err := filepath.EvalSymlinks(cleanProjPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return resolved, nil
+		}
+		return "", fmt.Errorf("could not resolve project root for %q: %w", projectName, err)
+	}
+
+	candidate := resolved
+	for {
+		_, lstatErr := os.Lstat(candidate)
+		if lstatErr == nil {
+			break
+		}
+		if !os.IsNotExist(lstatErr) {
+			return "", fmt.Errorf("could not inspect project path %q: %w", input, lstatErr)
+		}
+		if candidate == cleanProjPath {
+			break
+		}
+		parent := filepath.Dir(candidate)
+		if parent == candidate {
+			break
+		}
+		candidate = parent
+	}
+
+	realCandidate, err := filepath.EvalSymlinks(candidate)
+	if err != nil {
+		return "", fmt.Errorf("project path %q escapes or references an invalid symlink in project %q: %w", input, projectName, err)
+	}
+	if !isWithinRoot(realProjPath, realCandidate) {
 		return "", fmt.Errorf("project path %q escapes the root of project %q", input, projectName)
 	}
 	return resolved, nil
+}
+
+func isWithinRoot(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	if err != nil || filepath.IsAbs(rel) {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/genesix/pkt/internal/db"
+	"github.com/genesix/pkt/internal/utils"
 	_ "modernc.org/sqlite"
 )
 
@@ -517,20 +518,30 @@ func TestValidateCatOptionsValidCombinations(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestResolvePktPathNoEscape(t *testing.T) {
-	// The escape check in ResolvePktPath runs after project resolution.
-	// We test hasHiddenComponent (used by ls recursive walk) as a proxy
-	// for path safety logic, and test the project escape logic indirectly
-	// via the resolver when given a real temp dir project.
 	setupCmdTestDB(t)
 	projectDir := registerProject(t, "safeguard")
+	outsideDir := t.TempDir()
 
-	// A sub-path that would escape the project root must be rejected.
-	// We call the ls helper with a path manually constructed to escape.
-	escapePath := filepath.Join(projectDir, "..", "..")
-	_, err := collectListEntries(escapePath, listOptions{})
-	// This resolves to an ancestor directory, not the project root.
-	// The test just ensures no panic; actual escape prevention is in ResolvePktPath.
-	_ = err
+	okFile := filepath.Join(projectDir, "ok.txt")
+	mustWrite(t, okFile, "safe")
+	if err := os.Symlink(outsideDir, filepath.Join(projectDir, "escape_link")); err != nil {
+		t.Fatalf("create symlink: %v", err)
+	}
+
+	got, err := utils.ResolvePktPath("@safeguard/ok.txt")
+	if err != nil {
+		t.Fatalf("expected valid project path to resolve, got error: %v", err)
+	}
+	if got != okFile {
+		t.Errorf("ResolvePktPath(@safeguard/ok.txt) = %q, want %q", got, okFile)
+	}
+
+	if _, err := utils.ResolvePktPath("@safeguard/../escape"); err == nil {
+		t.Error("expected .. escape path to be rejected, got nil")
+	}
+	if _, err := utils.ResolvePktPath("@safeguard/escape_link"); err == nil {
+		t.Error("expected symlink escape path to be rejected, got nil")
+	}
 }
 
 func TestHasHiddenComponent(t *testing.T) {

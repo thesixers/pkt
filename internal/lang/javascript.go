@@ -40,16 +40,20 @@ func (j *JavaScript) DefaultPackageManager() string {
 }
 
 func (j *JavaScript) DetectPackageManager(dir string) string {
-	// Check for lockfiles in order of preference
-	lockfiles := map[string]string{
-		"pnpm-lock.yaml":    "pnpm",
-		"bun.lockb":         "bun",
-		"package-lock.json": "npm",
+	// Check for lockfiles in deterministic order of preference
+	lockfiles := []struct {
+		file string
+		pm   string
+	}{
+		{"pnpm-lock.yaml", "pnpm"},
+		{"bun.lockb", "bun"},
+		{"bun.lock", "bun"},
+		{"package-lock.json", "npm"},
 	}
 
-	for lockfile, pm := range lockfiles {
-		if _, err := os.Stat(filepath.Join(dir, lockfile)); err == nil {
-			return pm
+	for _, lf := range lockfiles {
+		if _, err := os.Stat(filepath.Join(dir, lf.file)); err == nil {
+			return lf.pm
 		}
 	}
 

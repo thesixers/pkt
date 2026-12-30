@@ -54,16 +54,19 @@ func (p *Python) DefaultPackageManager() string {
 }
 
 func (p *Python) DetectPackageManager(dir string) string {
-	// Check for lockfiles/config files in order of preference
-	indicators := map[string]string{
-		"uv.lock":      "uv",
-		"poetry.lock":  "poetry",
-		"Pipfile.lock": "pip",
+	// Check for lockfiles/config files in deterministic order of preference
+	indicators := []struct {
+		file string
+		pm   string
+	}{
+		{"uv.lock", "uv"},
+		{"poetry.lock", "poetry"},
+		{"Pipfile.lock", "pip"},
 	}
 
-	for indicator, pm := range indicators {
-		if _, err := os.Stat(filepath.Join(dir, indicator)); err == nil {
-			return pm
+	for _, ind := range indicators {
+		if _, err := os.Stat(filepath.Join(dir, ind.file)); err == nil {
+			return ind.pm
 		}
 	}
 

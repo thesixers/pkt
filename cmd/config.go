@@ -155,7 +155,7 @@ Examples:
 	Args:              cobra.ArbitraryArgs,
 	ValidArgsFunction: completeConfigKeys,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		validKeys := []string{"editor", "pm", "root", "lang", "language", "rebuild", "ai"}
+		validKeys := []string{"editor", "pm", "root"}
 
 		if len(args) == 0 {
 			return cmd.Help()
@@ -171,10 +171,10 @@ Examples:
 			}
 		}
 		if !isValidKey {
-			return fmt.Errorf("unknown key or command: %q\n\nValid keys: editor, pm, lang, rebuild, root\nTo manage AI providers use: pkt change ai add/remove", key)
+			return fmt.Errorf("unknown key or command: %q\n\nValid keys: editor, pm, lang, rebuild, root, ai\nTo manage AI providers use: pkt change ai", key)
 		}
 
-		if key != "rebuild" && len(args) < 2 {
+		if len(args) < 2 {
 			return fmt.Errorf("missing value for key %q\n\nUsage: pkt change %s <value>", key, key)
 		}
 
@@ -183,10 +183,7 @@ Examples:
 			return err
 		}
 
-		value := ""
-		if len(args) > 1 {
-			value = args[1]
-		}
+		value := args[1]
 		switch key {
 		case "editor":
 			if _, err := exec.LookPath(value); err != nil {
@@ -280,85 +277,6 @@ Examples:
 			}
 			fmt.Printf("✓ Projects root set to: %s\n", projectsRoot)
 			fmt.Println("  Existing tracked projects were not moved.")
-
-		case "lang", "language":
-			newLangObj, err := lang.Get(value)
-			if err != nil {
-				return fmt.Errorf("unsupported language %q. Valid options: %s", value, strings.Join(lang.ListShort(), ", "))
-			}
-
-			var project *db.Project
-			if len(args) >= 3 {
-				project, err = utils.ResolveProject(args[2])
-				if err != nil {
-					return err
-				}
-			} else {
-				cwd, err := os.Getwd()
-				if err != nil {
-					return fmt.Errorf("failed to get current directory: %w", err)
-				}
-				project, err = db.GetProjectByPath(cwd)
-				if err != nil {
-					return fmt.Errorf("not inside a tracked project. Specify project: pkt change lang %s <project>", value)
-				}
-			}
-
-			newPM := newLangObj.DetectPackageManager(project.Path)
-			if newPM == "" {
-				newPM = newLangObj.DefaultPackageManager()
-			}
-
-			if err := db.UpdateProjectLang(project.ID, newLangObj.Name(), newPM); err != nil {
-				return fmt.Errorf("failed to update project language: %w", err)
-			}
-
-			fmt.Printf("✓ Updated project %s language: %s → %s\n", project.Name, project.Language, newLangObj.Name())
-			fmt.Printf("  Package Manager: %s → %s\n", project.PackageManager, newPM)
-
-		case "rebuild":
-			var project *db.Project
-			if len(args) >= 2 {
-				project, err = utils.ResolveProject(args[1])
-				if err != nil {
-					return err
-				}
-			} else {
-				cwd, err := os.Getwd()
-				if err != nil {
-					return fmt.Errorf("failed to get current directory: %w", err)
-				}
-				project, err = db.GetProjectByPath(cwd)
-				if err != nil {
-					return fmt.Errorf("not inside a tracked project. Specify project: pkt change rebuild <project>")
-				}
-			}
-
-			detectedLang, err := lang.Detect(project.Path)
-			if err != nil {
-				return fmt.Errorf("failed to detect project language in %s: %w", project.Path, err)
-			}
-			detectedPM := detectedLang.DetectPackageManager(project.Path)
-			if detectedPM == "" {
-				detectedPM = detectedLang.DefaultPackageManager()
-			}
-
-			if err := db.UpdateProjectLang(project.ID, detectedLang.Name(), detectedPM); err != nil {
-				return fmt.Errorf("failed to update project configuration: %w", err)
-			}
-
-			fmt.Printf("✓ Rebuilt configuration for %s:\n", project.Name)
-			fmt.Printf("  Language:        %s → %s\n", project.Language, detectedLang.Name())
-			fmt.Printf("  Package Manager: %s → %s\n", project.PackageManager, detectedPM)
-
-		case "ai":
-			if err := cfg.SetActiveProvider(value); err != nil {
-				return err
-			}
-			fmt.Printf("✓ Active AI provider set to: %s\n", value)
-
-		default:
-			return fmt.Errorf("unknown config key: %s\nAvailable keys: editor, pm, lang, rebuild, ai, root", key)
 		}
 
 		return nil

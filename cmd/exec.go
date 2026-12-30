@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"github.com/genesix/pkt/internal/pm"
 	"github.com/genesix/pkt/internal/utils"
 	"github.com/spf13/cobra"
 )
@@ -52,9 +53,10 @@ Examples:
 
 		// For Python with pip, use venv's environment
 		if project.Language == "python" && project.PackageManager == "pip" {
-			venvPython := filepath.Join(project.Path, "venv", "bin", "python")
+			venvDir := pm.PythonVenvPath(project.Path)
+			venvPython := filepath.Join(venvDir, "bin", "python")
 			if runtime.GOOS == "windows" {
-				venvPython = filepath.Join(project.Path, "venv", "Scripts", "python.exe")
+				venvPython = filepath.Join(venvDir, "Scripts", "python.exe")
 			}
 
 			// Check if venv exists
@@ -62,12 +64,12 @@ Examples:
 				// Use bash -c to run the command with venv activated
 				if runtime.GOOS == "windows" {
 					// On Windows, use cmd /c with venv activation
-					activateScript := filepath.Join(project.Path, "venv", "Scripts", "activate.bat")
+					activateScript := filepath.Join(venvDir, "Scripts", "activate.bat")
 					fullCmd := fmt.Sprintf("%s && %s %s", activateScript, command, joinArgs(cmdArgs))
 					execCmd = exec.Command("cmd", "/c", fullCmd)
 				} else {
 					// On Unix, source the activate script
-					activateScript := filepath.Join(project.Path, "venv", "bin", "activate")
+					activateScript := filepath.Join(venvDir, "bin", "activate")
 					fullCmd := fmt.Sprintf("source %s && %s %s", activateScript, command, joinArgs(cmdArgs))
 					execCmd = exec.Command("bash", "-c", fullCmd)
 				}

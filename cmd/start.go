@@ -11,6 +11,7 @@ import (
 	"github.com/genesix/pkt/internal/config"
 	"github.com/genesix/pkt/internal/db"
 	"github.com/genesix/pkt/internal/pm"
+	"github.com/genesix/pkt/internal/utils"
 	"github.com/spf13/cobra"
 )
 
@@ -42,7 +43,7 @@ This must be run before using any other pkt commands.`,
 				fmt.Printf("    Rust:       %s\n", cfg.DefaultPMForLanguage("rust"))
 				fmt.Printf("  Editor: %s\n", cfg.EditorCommand)
 				fmt.Println("\nConfig file: ~/.pkt/config.json")
-				fmt.Println("Database: ~/.pkt/pkt.db")
+				fmt.Printf("Database: %s\n", displayDBPath())
 				fmt.Println("\nTo install or update shell autocomplete, run 'pkt completion install'.")
 				fmt.Println("To reconfigure, delete ~/.pkt/ and run 'pkt start' again.")
 				return nil
@@ -272,7 +273,7 @@ This must be run before using any other pkt commands.`,
 		if err := db.InitDB(); err != nil {
 			return fmt.Errorf("failed to initialize database: %w", err)
 		}
-		fmt.Println("  Database initialized at ~/.pkt/pkt.db")
+		fmt.Printf("  Database initialized at %s\n", displayDBPath())
 
 		// Setup Shell Autocomplete
 		fmt.Println("\nSetting up shell autocomplete...")
@@ -342,4 +343,12 @@ This must be run before using any other pkt commands.`,
 func checkTool(name string) bool {
 	_, err := exec.LookPath(name)
 	return err == nil
+}
+
+func displayDBPath() string {
+	path, err := db.DBPath()
+	if err != nil {
+		return "~/.pkt/pkt2.db"
+	}
+	return utils.ShortPath(path)
 }

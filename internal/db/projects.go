@@ -232,7 +232,7 @@ func UpdateProjectPM(id, pm string) error {
 		return fmt.Errorf("database not connected")
 	}
 
-	query := `UPDATE projects SET package_manager = ? WHERE id = ?`
+	query := `UPDATE projects SET package_manager = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`
 	result, err := DB.Exec(query, pm, id)
 	if err != nil {
 		return fmt.Errorf("failed to update project: %w", err)
@@ -256,7 +256,7 @@ func UpdateProjectLang(id, language, pm string) error {
 		return fmt.Errorf("database not connected")
 	}
 
-	query := `UPDATE projects SET language = ?, package_manager = ? WHERE id = ?`
+	query := `UPDATE projects SET language = ?, package_manager = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`
 	result, err := DB.Exec(query, language, pm, id)
 	if err != nil {
 		return fmt.Errorf("failed to update project language: %w", err)
@@ -280,7 +280,7 @@ func RenameProject(id, newName string) error {
 		return fmt.Errorf("database not connected")
 	}
 
-	query := `UPDATE projects SET name = ? WHERE id = ?`
+	query := `UPDATE projects SET name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`
 	result, err := DB.Exec(query, newName, id)
 	if err != nil {
 		return fmt.Errorf("failed to rename project: %w", err)
@@ -304,7 +304,7 @@ func RenameProjectWithPath(id, newName, newPath string) error {
 		return fmt.Errorf("database not connected")
 	}
 
-	query := `UPDATE projects SET name = ?, path = ? WHERE id = ?`
+	query := `UPDATE projects SET name = ?, path = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`
 	result, err := DB.Exec(query, newName, newPath, id)
 	if err != nil {
 		return fmt.Errorf("failed to rename project: %w", err)

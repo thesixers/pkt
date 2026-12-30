@@ -116,10 +116,12 @@ func parsePackageJSONScripts(projectPath string) []string {
 // completeConfigKeys completes config key names and their allowed values.
 func completeConfigKeys(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 	if len(args) == 0 {
-		return completionFilter([]string{"editor", "pm", "root", "lang", "language", "rebuild"}, toComplete), cobra.ShellCompDirectiveNoFileComp
+		return completionFilter([]string{"editor", "pm", "root", "lang", "language", "rebuild", "ai"}, toComplete), cobra.ShellCompDirectiveNoFileComp
 	}
 	if len(args) == 1 {
 		switch args[0] {
+		case "ai":
+			return completionFilter(knownAIProviders(), toComplete), cobra.ShellCompDirectiveNoFileComp
 		case "pm":
 			return completionFilter(pm.ListAvailable(), toComplete), cobra.ShellCompDirectiveNoFileComp
 		case "lang", "language":
@@ -169,7 +171,7 @@ func completePktPath(_ *cobra.Command, _ []string, toComplete string) ([]string,
 		}
 		var completions []string
 		for _, p := range projects {
-			if strings.HasPrefix(strings.ToLower(p.Name), strings.ToLower(toComplete)) {
+			if strings.HasPrefix(p.Name, toComplete) {
 				completions = append(completions, "@"+p.Name+"/")
 			}
 		}
@@ -189,7 +191,7 @@ func completePktPath(_ *cobra.Command, _ []string, toComplete string) ([]string,
 		}
 		var completions []string
 		for _, p := range projects {
-			if strings.HasPrefix(strings.ToLower(p.Name), strings.ToLower(withoutAt)) {
+			if strings.HasPrefix(p.Name, withoutAt) {
 				completions = append(completions, "@"+p.Name+"/")
 			}
 		}
@@ -207,7 +209,7 @@ func completePktPath(_ *cobra.Command, _ []string, toComplete string) ([]string,
 
 	var projectRoot string
 	for _, p := range projects {
-		if strings.EqualFold(p.Name, projectName) {
+		if p.Name == projectName {
 			projectRoot = p.Path
 			break
 		}
