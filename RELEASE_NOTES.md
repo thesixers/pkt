@@ -134,6 +134,7 @@ Download the appropriate binary for your platform from the assets below:
 | macOS (Apple Silicon) | `pkt-darwin-arm64`      |
 | Windows (x64)         | `pkt-windows-amd64.exe` |
 | Windows (ARM)         | `pkt-windows-arm64.exe` |
+| Android / Termux (ARM) | `pkt-android-arm64`    |
 
 ### Quick Install (Linux/macOS)
 

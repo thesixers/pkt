@@ -105,11 +105,12 @@ sudo mv pkt /usr/local/bin/
 
 pkt compiles to a single binary with no external dependencies:
 
-| Platform | Binary                  |
-| -------- | ----------------------- |
-| Linux    | `pkt-linux-amd64`       |
-| macOS    | `pkt-darwin-amd64`      |
-| Windows  | `pkt-windows-amd64.exe` |
+| Platform         | Binary                  |
+| ---------------- | ----------------------- |
+| Linux            | `pkt-linux-amd64`       |
+| macOS            | `pkt-darwin-amd64`      |
+| Windows          | `pkt-windows-amd64.exe` |
+| Android (Termux) | `pkt-android-arm64`     |
 
 ## Commands
 

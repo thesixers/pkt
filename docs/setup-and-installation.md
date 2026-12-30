@@ -14,6 +14,7 @@ This document covers the exhaustive details of installing, updating, and initial
 | Linux | `pkt-linux-amd64` |
 | macOS | `pkt-darwin-amd64` (Intel) / `pkt-darwin-arm64` (Apple Silicon) |
 | Windows | `pkt-windows-amd64.exe` |
+| Android (Termux) | `pkt-android-arm64` |
 
 *Download the binary, mark it as executable (`chmod +x pkt`), and move it to a folder in your `$PATH` (e.g., `/usr/local/bin`).*
 

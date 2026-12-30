@@ -36,6 +36,7 @@ Once downloaded, extract the binary and place it in your system's `PATH`.
 | Linux | `pkt-linux-amd64` or `pkt-linux-arm64` |
 | macOS | `pkt-darwin-amd64` or `pkt-darwin-arm64` |
 | Windows | `pkt-windows-amd64.exe` or `pkt-windows-arm64.exe` |
+| Android (Termux) | `pkt-android-arm64` |
 
 ## Building from Source
 

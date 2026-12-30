@@ -100,6 +100,9 @@ jobs:
           # Windows arm64
           GOOS=windows GOARCH=arm64 go build -ldflags="$LDFLAGS" -o dist/pkt-windows-arm64.exe .
 
+          # Android / Termux arm64 (pure Go; android/amd64 requires cgo/NDK)
+          CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -ldflags="$LDFLAGS" -o dist/pkt-android-arm64 .
+
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
@@ -111,3 +114,4 @@ jobs:
             dist/pkt-darwin-arm64
             dist/pkt-windows-amd64.exe
             dist/pkt-windows-arm64.exe
+            dist/pkt-android-arm64
