@@ -197,6 +197,20 @@ func UniqueLanguages(subs []Subproject) []string {
 	return out
 }
 
+// IsGroupedManifest reports whether m represents a grouped/joined container project
+// whose subprojects all live in subdirectories rather than at the project root (".").
+func IsGroupedManifest(m *PktManifest) bool {
+	if m == nil || len(m.Subprojects) == 0 {
+		return false
+	}
+	for _, s := range m.Subprojects {
+		if normalizeSubprojectPath(s.Path) == "." {
+			return false
+		}
+	}
+	return true
+}
+
 // HasLanguage reports whether a project contains at least one subproject with fullLang.
 func HasLanguage(project *db.Project, fullLang string) bool {
 	if project == nil {

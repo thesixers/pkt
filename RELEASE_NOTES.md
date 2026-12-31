@@ -6,6 +6,14 @@
 
 ---
 
+## What's New in v1.4.1 (Append to Grouped Projects & Subproject Rename)
+
+### Grouped Project Management
+- **`pkt join --append` (`-a`):** Append one or more existing tracked projects directly into an existing grouped/joined project (preserving its existing subprojects, manifest `name`, and manual PM overrides). Validates that the target has a grouped `pkt.json` (no root `"."` entry), rejects `--name` + `--append`, self-append, overlapping paths, and colliding folder names, warns without touching nested `.git/` directories, rolls back moved folders and `pkt.json` on failure, updates the DB atomically via `db.AppendToJoinedProject`, syncs only newly appended subprojects' dependencies, and filters `--append` tab-completion to grouped/joined projects (`completeGroupedProjects` / `utils.IsGroupedManifest`).
+- **`pkt rename -s/--subproject`:** Rename a subproject inside a multi-language/grouped project (`pkt rename -s <subproject> <new-name>` from cwd, or `pkt rename <project> -s <subproject> <new-name>` from anywhere). Renames the subfolder in place, updates `pkt.json` (including nested descendant subproject paths), migrates `dependencies.subproject` rows transactionally via `db.RenameSubprojectDependencies` with rollback on failure, supports label-only renames for a root `"."` entry inside a multi-subproject repo, rejects single-root and legacy projects without `pkt.json`, and adds project-aware subproject flag completion.
+
+---
+
 ## What's New in v1.4.0 (Multi-Language Projects, DB Migration & Termux Support)
 
 ### Multi-Language Projects & `pkt.json`

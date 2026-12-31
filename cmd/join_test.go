@@ -211,3 +211,209 @@ func TestBuildCommandLinePOSIXQuoting(t *testing.T) {
 		t.Errorf("buildCommandLine() = %q, want %q", got, want)
 	}
 }
+
+func TestJoinCommandAppendPreservesExistingSubprojectsAndManifest(t *testing.T) {
+	setupCmdTestDB(t)
+
+	cfgDir := t.TempDir()
+	wsRoot := filepath.Join(t.TempDir(), "workspace")
+	t.Setenv("PKT_CONFIG_DIR", cfgDir)
+	if err := config.Save(&config.Config{ProjectsRoot: wsRoot, Initialized: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	shopDir := filepath.Join(wsRoot, "my-shop")
+	if err := os.MkdirAll(filepath.Join(shopDir, "frontend"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(shopDir, "frontend", "package.json"), `{"dependencies":{"react":"^18.0.0"}}`)
+	// Set a manual PM override (bun) with no lockfile — append must preserve it.
+	if err := utils.SavePktManifest(shopDir, &utils.PktManifest{
+		Name: "my-shop",
+		Subprojects: []utils.Subproject{
+			{Name: "frontend", Path: "frontend", Language: "javascript", PM: "bun"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateProject("SHOP-1", "my-shop", shopDir, "javascript", "bun"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SyncSubprojectDependencies("SHOP-1", "frontend", map[string]*db.Dependency{
+		"react": {Name: "react", Version: "^18.0.0", DepType: "prod"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	workerDir := filepath.Join(t.TempDir(), "worker")
+	if err := os.MkdirAll(filepath.Join(workerDir, ".git"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(workerDir, "go.mod"), "module example.com/worker\n\nrequire example.com/lib v1.2.3\n")
+	if _, err := db.CreateProject("WORK-1", "worker", workerDir, "go", "go"); err != nil {
+		t.Fatal(err)
+	}
+
+	joinName = ""
+	joinAppend = "my-shop"
+	joinOpen = false
+	joinYes = true
+	t.Cleanup(func() {
+		joinName = ""
+		joinAppend = ""
+		joinOpen = false
+		joinYes = false
+	})
+
+	if err := joinCmd.RunE(joinCmd, []string{"worker"}); err != nil {
+		t.Fatalf("join --append failed: %v", err)
+	}
+
+	all, err := db.ListAllProjects()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 1 || all[0].ID != "SHOP-1" {
+		t.Fatalf("expected only SHOP-1 to remain, got %+v", all)
+	}
+	if all[0].Language != "multi" || all[0].PackageManager != "multi" {
+		t.Errorf("expected summary multi/multi, got %s/%s", all[0].Language, all[0].PackageManager)
+	}
+
+	// Worker moved flat into my-shop/worker with .git intact.
+	if _, err := os.Stat(filepath.Join(shopDir, "worker", ".git")); err != nil {
+		t.Errorf("expected my-shop/worker/.git preserved: %v", err)
+	}
+
+	// Existing frontend manual PM override (bun) preserved alongside worker.
+	manifest, err := utils.LoadPktManifest(shopDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.Subprojects) != 2 {
+		t.Fatalf("expected 2 subprojects, got %+v", manifest.Subprojects)
+	}
+	if manifest.Subprojects[0].Name != "frontend" || manifest.Subprojects[0].PM != "bun" {
+		t.Errorf("expected frontend/bun preserved, got %+v", manifest.Subprojects[0])
+	}
+	if manifest.Subprojects[1].Name != "worker" || manifest.Subprojects[1].Path != "worker" || manifest.Subprojects[1].Language != "go" {
+		t.Errorf("unexpected appended subproject: %+v", manifest.Subprojects[1])
+	}
+
+	// Both existing and appended deps are present.
+	deps, err := db.GetDependencies("SHOP-1")
+	if err != nil || len(deps) != 2 {
+		t.Fatalf("expected 2 total deps (react + example.com/lib), got (%+v, %v)", deps, err)
+	}
+}
+
+func TestJoinCommandAppendValidation(t *testing.T) {
+	setupCmdTestDB(t)
+
+	cfgDir := t.TempDir()
+	wsRoot := filepath.Join(t.TempDir(), "workspace")
+	t.Setenv("PKT_CONFIG_DIR", cfgDir)
+	if err := config.Save(&config.Config{ProjectsRoot: wsRoot, Initialized: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	shopDir := filepath.Join(wsRoot, "my-shop")
+	if err := os.MkdirAll(filepath.Join(shopDir, "api"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := utils.SavePktManifest(shopDir, &utils.PktManifest{
+		Name: "my-shop",
+		Subprojects: []utils.Subproject{
+			{Name: "api", Path: "api", Language: "go", PM: "go"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	apiDir := filepath.Join(t.TempDir(), "api")
+	if err := os.MkdirAll(apiDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	legacyDir := filepath.Join(t.TempDir(), "legacy")
+	if err := os.MkdirAll(legacyDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	singleDir := filepath.Join(t.TempDir(), "single")
+	if err := os.MkdirAll(singleDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := utils.SavePktManifest(singleDir, &utils.PktManifest{
+		Name: "single",
+		Subprojects: []utils.Subproject{
+			{Name: "single", Path: ".", Language: "go", PM: "go"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	monoDir := filepath.Join(t.TempDir(), "mono")
+	if err := os.MkdirAll(filepath.Join(monoDir, "web"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := utils.SavePktManifest(monoDir, &utils.PktManifest{
+		Name: "mono",
+		Subprojects: []utils.Subproject{
+			{Name: "root", Path: ".", Language: "go", PM: "go"},
+			{Name: "web", Path: "web", Language: "javascript", PM: "npm"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateProject("SHOP-2", "my-shop", shopDir, "go", "go"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateProject("API-2", "api", apiDir, "go", "go"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateProject("LEG-2", "legacy", legacyDir, "go", "go"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateProject("SGL-2", "single", singleDir, "go", "go"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateProject("MONO-2", "mono", monoDir, "multi", "multi"); err != nil {
+		t.Fatal(err)
+	}
+
+	joinYes = true
+	t.Cleanup(func() {
+		joinName = ""
+		joinAppend = ""
+		joinYes = false
+	})
+
+	// Reject --name with --append.
+	joinAppend = "my-shop"
+	joinName = "other"
+	if err := joinCmd.RunE(joinCmd, []string{"api"}); err == nil {
+		t.Error("expected error when combining --name and --append")
+	}
+
+	// Reject appending into itself.
+	joinName = ""
+	if err := joinCmd.RunE(joinCmd, []string{"my-shop"}); err == nil {
+		t.Error("expected error appending project into itself")
+	}
+
+	// Reject folder collision inside target.
+	if err := joinCmd.RunE(joinCmd, []string{"api"}); err == nil {
+		t.Error("expected error when api folder already exists inside my-shop")
+	}
+
+	// Reject appending into non-grouped/non-joined projects.
+	for _, target := range []string{"legacy", "single", "mono"} {
+		joinAppend = target
+		if err := joinCmd.RunE(joinCmd, []string{"api"}); err == nil {
+			t.Errorf("expected error appending into non-grouped project %q", target)
+		}
+	}
+
+	// --append completion only suggests grouped/joined projects.
+	gotCompletions, _ := completeGroupedProjects(joinCmd, nil, "")
+	if len(gotCompletions) != 1 || gotCompletions[0] != "my-shop" {
+		t.Errorf("completeGroupedProjects() = %v, want [my-shop]", gotCompletions)
+	}
+}

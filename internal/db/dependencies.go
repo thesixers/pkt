@@ -95,6 +95,57 @@ func ReplaceAllProjectDependencies(projectID string, bySubproject map[string]map
 	return nil
 }
 
+// SubprojectPathRename maps an old relative subproject path to its new path.
+type SubprojectPathRename struct {
+	Old string
+	New string
+}
+
+// RenameSubprojectDependencies updates the subproject key for dependency rows
+// inside a single transaction.
+func RenameSubprojectDependencies(projectID string, renames []SubprojectPathRename) error {
+	if DB == nil {
+		return fmt.Errorf("database not connected")
+	}
+	if len(renames) == 0 {
+		return nil
+	}
+
+	tx, err := DB.Begin()
+	if err != nil {
+		return fmt.Errorf("failed to start transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	stmt, err := tx.Prepare("UPDATE dependencies SET subproject = ? WHERE project_id = ? AND subproject = ?")
+	if err != nil {
+		return fmt.Errorf("failed to prepare dependency update: %w", err)
+	}
+	defer func() { _ = stmt.Close() }()
+
+	for _, r := range renames {
+		oldKey := r.Old
+		if oldKey == "" {
+			oldKey = "."
+		}
+		newKey := r.New
+		if newKey == "" {
+			newKey = "."
+		}
+		if oldKey == newKey {
+			continue
+		}
+		if _, err := stmt.Exec(newKey, projectID, oldKey); err != nil {
+			return fmt.Errorf("failed to rename dependencies for subproject %q: %w", oldKey, err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("failed to commit transaction: %w", err)
+	}
+	return nil
+}
+
 // GetDependencies retrieves all dependencies for a project across all subprojects.
 func GetDependencies(projectID string) ([]*Dependency, error) {
 	if DB == nil {

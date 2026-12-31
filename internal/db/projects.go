@@ -398,3 +398,43 @@ func ReplaceJoinedProjects(oldIDs []string, newProject *Project) error {
 	}
 	return nil
 }
+
+// AppendToJoinedProject atomically removes oldIDs and updates the target
+// project's summary language and package manager.
+func AppendToJoinedProject(oldIDs []string, targetID, language, pm string) error {
+	if DB == nil {
+		return fmt.Errorf("database not connected")
+	}
+
+	tx, err := DB.Begin()
+	if err != nil {
+		return fmt.Errorf("failed to start transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, id := range oldIDs {
+		if _, err := tx.Exec("DELETE FROM projects WHERE id = ?", id); err != nil {
+			return fmt.Errorf("failed to remove old project %s: %w", id, err)
+		}
+	}
+
+	result, err := tx.Exec(
+		`UPDATE projects SET language = ?, package_manager = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+		language, pm, targetID,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to update target project: %w", err)
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("failed to check rows affected: %w", err)
+	}
+	if rowsAffected == 0 {
+		return fmt.Errorf("target project not found")
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("failed to commit transaction: %w", err)
+	}
+	return nil
+}

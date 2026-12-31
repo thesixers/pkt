@@ -30,6 +30,27 @@ func completeProjects(_ *cobra.Command, _ []string, toComplete string) ([]string
 	return names, cobra.ShellCompDirectiveNoFileComp
 }
 
+// completeGroupedProjects returns only grouped/joined project names for shell completion.
+func completeGroupedProjects(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	projects, err := db.ListAllProjects()
+	if err != nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+
+	var names []string
+	for _, p := range projects {
+		if !strings.HasPrefix(strings.ToLower(p.Name), strings.ToLower(toComplete)) {
+			continue
+		}
+		m, err := utils.LoadPktManifest(p.Path)
+		if err != nil || !utils.IsGroupedManifest(m) {
+			continue
+		}
+		names = append(names, p.Name)
+	}
+	return names, cobra.ShellCompDirectiveNoFileComp
+}
+
 // completeProjectOrDot completes project names plus "." for current directory.
 func completeProjectOrDot(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 	names, directive := completeProjects(cmd, args, toComplete)
